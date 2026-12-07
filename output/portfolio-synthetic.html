@@ -1,0 +1,482 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Зарплатный портфель</title>
+<style>
+body { background: #f6f8fc; margin: 1.55rem auto 2.4rem; padding: 0 clamp(.8rem, 2.6vw, 2.2rem); max-width: 96rem; }
+.text-small { font-size: .85em; } .tabular-nums { font-variant-numeric: tabular-nums; }
+</style></head><body><section id="portfolio-annual-chart" aria-labelledby="portfolio-annual-title">
+  <header class="report-header">
+    <div class="report-heading">
+      <h2 id="portfolio-annual-title">Состав портфеля по годам</h2>
+      <p class="report-period" data-period></p>
+      <div class="year-key" aria-label="Цвета групп клиентов"></div>
+    </div>
+    <div class="year-totals" aria-label="Число клиентов по годам"></div>
+  </header>
+  <p class="scroll-hint" id="comparison-hint">Прокрутите таблицу, чтобы сравнить все годы.</p>
+  <div class="annual-comparison" role="region" aria-label="Сравнение состава портфеля по годам" tabindex="0">
+    <table class="annual-table" aria-label="Доли групп в портфеле каждого года"></table>
+  </div>
+  <div class="annual-movement"></div>
+</section>
+
+<style>
+  #portfolio-annual-chart {
+    --ink: #101b31;
+    --muted-ink: #4c5c74;
+    --grid-line: #dce4ef;
+    --panel: #fff;
+    --band: #edf2f8;
+    --subtle: #f5f8fc;
+    --orange: #e8790d;
+    --green: #008872;
+    --blue: #115cdb;
+    color: var(--ink);
+    font: 1rem/1.45 Inter, "Segoe UI", "Liberation Sans", Arial, sans-serif;
+  }
+  #portfolio-annual-chart h2, #portfolio-annual-chart h3, #portfolio-annual-chart p { margin: 0; }
+  #portfolio-annual-chart .report-header {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: end;
+    gap: 1.35rem 1.6rem;
+    margin-block-end: 1.85rem;
+  }
+  #portfolio-annual-chart .report-heading h2 {
+    font-size: clamp(2rem, 3.35vw, 3.5rem);
+    line-height: 1.08;
+    letter-spacing: -.042em;
+    font-weight: 750;
+  }
+  #portfolio-annual-chart .report-period { color: var(--muted-ink); margin-block-start: .55rem; font-size: 1.01rem; }
+  #portfolio-annual-chart .year-key { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; margin-block-start: 1.05rem; }
+  #portfolio-annual-chart .legend-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: .48rem;
+    min-height: 2rem;
+    padding: .18rem .65rem;
+    box-sizing: border-box;
+    border: 1px solid var(--grid-line);
+    border-radius: 2rem;
+    background: var(--panel);
+    color: var(--ink);
+    font-size: .83rem;
+    white-space: nowrap;
+  }
+  #portfolio-annual-chart .legend-note { border-color: transparent; background: transparent; }
+  #portfolio-annual-chart .year-chip { color: var(--year-ink); background: var(--year-tint); border-color: transparent; font-weight: 650; }
+  #portfolio-annual-chart .year-totals { display: grid; grid-auto-columns: minmax(6.7rem, 1fr); grid-auto-flow: column; gap: .62rem; }
+  #portfolio-annual-chart .year-total {
+    display: grid;
+    gap: .03rem;
+    padding: .65rem .82rem .72rem;
+    border-radius: .82rem;
+    background: var(--year-tint);
+  }
+  #portfolio-annual-chart .year-total-year { color: var(--year-ink); font-size: .75rem; font-weight: 700; }
+  #portfolio-annual-chart .year-total-number { font-size: clamp(1.16rem, 2.2vw, 1.78rem); font-weight: 750; line-height: 1.1; white-space: nowrap; }
+  #portfolio-annual-chart .year-total-unit { color: var(--muted-ink); font-size: .78rem; }
+  #portfolio-annual-chart .scroll-hint { display: none; color: var(--muted-ink); font-size: .8rem; margin-block-end: .45rem; }
+  #portfolio-annual-chart .annual-comparison {
+    overflow-x: auto;
+    border: 1px solid var(--grid-line);
+    border-radius: 1.12rem;
+    background: var(--panel);
+  }
+  #portfolio-annual-chart .annual-table {
+    width: 100%;
+    min-width: 46rem;
+    table-layout: fixed;
+    border-collapse: separate;
+    border-spacing: 0;
+    text-align: left;
+    font-variant-numeric: tabular-nums;
+  }
+  #portfolio-annual-chart .label-column { width: 26.5%; }
+  #portfolio-annual-chart .annual-table :is(th, td) { padding: .58rem clamp(.68rem, 1.42vw, 1.35rem); border-block-end: 1px solid var(--grid-line); }
+  #portfolio-annual-chart .annual-table :is(th, td) + td,
+  #portfolio-annual-chart .annual-table thead th + th { border-inline-start: 1px solid var(--grid-line); }
+  #portfolio-annual-chart .annual-table thead th { padding-block: .58rem; background: var(--panel); }
+  #portfolio-annual-chart .axis-title { color: var(--muted-ink); font-size: .85rem; font-weight: 650; vertical-align: bottom; }
+  #portfolio-annual-chart .year-heading { display: block; padding: .42rem .72rem; color: var(--year-ink); background: var(--year-tint); border-radius: .72rem; line-height: 1.1; font-size: clamp(1.62rem, 3vw, 2.65rem); letter-spacing: -.035em; font-weight: 750; }
+  #portfolio-annual-chart .annual-table tbody tr:last-child > * { border-block-end: 0; }
+  #portfolio-annual-chart .band-row > * { background: var(--band); }
+  #portfolio-annual-chart .band-row th { font-size: clamp(1rem, 1.6vw, 1.36rem); font-weight: 750; }
+  #portfolio-annual-chart .shelf-row > * { padding-block: .78rem; }
+  #portfolio-annual-chart .featured-row > * { padding-block: 1.03rem; }
+  #portfolio-annual-chart .row-heading { vertical-align: middle; font-weight: 640; }
+  #portfolio-annual-chart .featured-row .row-heading { font-size: clamp(1.1rem, 1.95vw, 1.69rem); line-height: 1.2; }
+  #portfolio-annual-chart .sub-row .row-heading { font-size: .91rem; font-weight: 550; }
+  #portfolio-annual-chart .row-toggle {
+    display: flex;
+    align-items: center;
+    gap: .52rem;
+    min-height: 2rem;
+    width: 100%;
+    padding: 0;
+    text-align: start;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  #portfolio-annual-chart .sub-row .row-toggle { padding-inline-start: .4rem; }
+  #portfolio-annual-chart .disclosure-arrow {
+    flex: none;
+    width: .43rem;
+    height: .54rem;
+    background: #64758e;
+    clip-path: polygon(0 0, 100% 50%, 0 100%);
+    transition: transform 110ms ease;
+  }
+  #portfolio-annual-chart .row-toggle:hover { color: #1552a0; }
+  #portfolio-annual-chart .row-toggle[aria-expanded="true"] .disclosure-arrow { transform: rotate(90deg); }
+  #portfolio-annual-chart .disclosure-label { color: var(--muted-ink); font-size: .76rem; font-weight: 550; }
+  #portfolio-annual-chart .feature-toggle-text { display: grid; gap: .15rem; }
+  #portfolio-annual-chart .value-cell { vertical-align: middle; }
+  #portfolio-annual-chart .value-layout { display: flex; align-items: center; justify-content: space-between; gap: .42rem; }
+  #portfolio-annual-chart .featured-row .value-layout { display: flex; align-items: flex-start; flex-direction: column-reverse; gap: .48rem; }
+  #portfolio-annual-chart .percentage { white-space: nowrap; font-size: .95rem; font-weight: 610; }
+  #portfolio-annual-chart .headline-percentage { font-size: clamp(1.15rem, 2.1vw, 1.86rem); line-height: 1.1; font-weight: 750; letter-spacing: -.025em; }
+  #portfolio-annual-chart .featured-row .percentage { font-size: clamp(1.4rem, 2.55vw, 2.1rem); }
+  #portfolio-annual-chart .missing-value { color: var(--muted-ink); }
+  #portfolio-annual-chart .markers { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .25rem; width: min(100%, 12.5rem); min-width: 0; }
+  #portfolio-annual-chart .featured-row .markers { gap: .3rem; width: min(100%, 17.4rem); }
+  #portfolio-annual-chart .dot { display: inline-block; flex: none; width: .85rem; height: .85rem; border-radius: 50%; background: var(--mark-fill); }
+  #portfolio-annual-chart .markers .dot { width: min(100%, .94rem); height: auto; aspect-ratio: 1; }
+  #portfolio-annual-chart .featured-row .dot { width: min(100%, 1.18rem); }
+  #portfolio-annual-chart .detail-row td { padding: 0; background: var(--subtle); }
+  #portfolio-annual-chart .details-grid { display: grid; grid-template-columns: 26.5% repeat(var(--years), minmax(0, 1fr)); }
+  #portfolio-annual-chart .details-grid > * { min-width: 0; padding: .72rem clamp(.68rem, 1.42vw, 1.35rem); }
+  #portfolio-annual-chart .details-grid > * + * { border-inline-start: 1px solid var(--grid-line); }
+  #portfolio-annual-chart .detail-label { color: var(--muted-ink); font-size: .8rem; font-weight: 650; }
+  #portfolio-annual-chart .detail-total { font-weight: 750; }
+  #portfolio-annual-chart .origin-list { list-style: none; margin-block: .35rem 0; padding: 0; }
+  #portfolio-annual-chart .origin-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: .42rem; padding-block: .32rem; font-size: .83rem; }
+  #portfolio-annual-chart .origin-list li + li { border-block-start: 1px solid var(--grid-line); }
+  #portfolio-annual-chart .origin-list .dot { align-self: start; margin-block-start: .17rem; }
+  #portfolio-annual-chart .origin-count { color: var(--muted-ink); font-weight: 650; white-space: nowrap; }
+  #portfolio-annual-chart .annual-movement:not(:empty) { margin-block-start: 1.45rem; }
+  #portfolio-annual-chart .annual-movement h2 { font-size: 1.5rem; letter-spacing: -.028em; }
+  #portfolio-annual-chart .movement-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .8rem; margin-block-start: .75rem; }
+  #portfolio-annual-chart .movement-columns section { padding: .85rem 1rem; border: 1px solid var(--grid-line); border-radius: .85rem; background: var(--panel); }
+  #portfolio-annual-chart dl { margin: .4rem 0 0; }
+  #portfolio-annual-chart dl div { display: flex; justify-content: space-between; gap: .75rem; padding-block: .22rem; }
+  #portfolio-annual-chart dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
+  @media (max-width: 1120px) {
+    #portfolio-annual-chart .report-header { grid-template-columns: 1fr; }
+    #portfolio-annual-chart .year-totals { justify-content: start; }
+  }
+  @media (max-width: 790px) {
+    #portfolio-annual-chart .scroll-hint { display: block; }
+    #portfolio-annual-chart .row-heading,
+    #portfolio-annual-chart .axis-title,
+    #portfolio-annual-chart .band-row th { position: sticky; inset-inline-start: 0; z-index: 1; background: var(--panel); }
+    #portfolio-annual-chart .band-row th { background: var(--band); }
+  }
+  @media (max-width: 550px) {
+    #portfolio-annual-chart .year-totals { grid-auto-columns: minmax(0, 1fr); }
+    #portfolio-annual-chart .year-total { padding-inline: .55rem; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #portfolio-annual-chart .disclosure-arrow { transition: none; }
+  }
+</style>
+
+<script type="application/json" id="portfolio-year-data">{"cells": [[2024, "active_year_end", 2024, "active_year_end", 421, null], [2024, "mixed_special", 2024, "mixed_special", 1, null], [2024, "new_dec", 2024, "new_dec", 220, null], [2024, "new_nov", 2024, "new_nov", 290, null], [2024, "new_summer_autumn", 2024, "new_summer_autumn", 580, null], [2024, "other", 2024, "other", 530, null], [2024, "rare", 2024, "rare", 352, null], [2024, "self_8788", 2024, "self_8788", 281, null], [2024, "self_89", 2024, "self_89", 200, null], [2024, "stable", 2024, "stable", 4791, null], [2024, "student", 2024, "student", 851, null], [2025, "active_year_end", 2024, "active_year_end", 420, "active_year_end"], [2025, "mixed_special", 2024, "student", 70, "mixed_special"], [2025, "new_dec", 2025, "new_dec", 221, "new_dec"], [2025, "new_nov", 2025, "new_nov", 301, "new_nov"], [2025, "new_summer_autumn", 2025, "new_summer_autumn", 631, "new_summer_autumn"], [2025, "other", 2024, "other", 340, "other"], [2025, "other", 2024, "stable", 270, "other"], [2025, "rare", 2024, "rare", 350, "rare"], [2025, "rare", 2024, "stable", 341, "rare"], [2025, "self_8788", 2024, "self_8788", 280, "self_8788"], [2025, "self_89", 2024, "self_89", 200, "self_89"], [2025, "stable", 2024, "new_dec", 220, "stable"], [2025, "stable", 2024, "new_nov", 290, "stable"], [2025, "stable", 2024, "new_summer_autumn", 580, "stable"], [2025, "stable", 2024, "stable", 3520, "stable"], [2025, "stable", 2025, "stable", 540, "stable"], [2025, "student", 2024, "student", 780, "student"], [2026, "mixed_special", 2024, "student", 70, "mixed_special"], [2026, "new_nov", 2026, "new_nov", 300, null], [2026, "new_summer_autumn", 2026, "new_summer_autumn", 450, null], [2026, "other", 2024, "other", 340, "other"], [2026, "rare", 2024, "new_nov", 290, "stable"], [2026, "rare", 2024, "rare", 350, "rare"], [2026, "rare", 2025, "new_summer_autumn", 130, "new_summer_autumn"], [2026, "self_8788", 2024, "self_8788", 280, "self_8788"], [2026, "self_8788", 2024, "self_89", 200, "self_89"], [2026, "self_89", 2026, "self_89", 210, null], [2026, "stable", 2024, "new_dec", 220, "stable"], [2026, "stable", 2024, "new_summer_autumn", 580, "stable"], [2026, "stable", 2024, "other", 190, null], [2026, "stable", 2024, "stable", 341, "rare"], [2026, "stable", 2024, "stable", 2720, "stable"], [2026, "stable", 2024, "student", 270, "student"], [2026, "stable", 2024, "student", 1, null], [2026, "stable", 2025, "new_dec", 220, "new_dec"], [2026, "stable", 2025, "new_nov", 100, "new_nov"], [2026, "stable", 2025, "stable", 290, "stable"], [2026, "stable", 2026, "stable", 350, null], [2026, "student", 2024, "student", 510, "student"], [2026, "student", 2026, "student", 230, null], [2026, "undetermined", 2024, "active_year_end", 420, "active_year_end"], [2026, "undetermined", 2024, "stable", 270, "other"], [2026, "undetermined", 2026, "undetermined", 1, null]], "changes": [[2025, "active_year_end", "active_year_end", 420], [2025, "active_year_end", null, 1], [2025, "mixed_special", null, 1], [2025, "new_dec", "stable", 220], [2025, "new_nov", "stable", 290], [2025, "new_summer_autumn", "stable", 580], [2025, "other", "other", 340], [2025, "other", null, 190], [2025, "rare", "rare", 350], [2025, "rare", null, 2], [2025, "self_8788", "self_8788", 280], [2025, "self_8788", null, 1], [2025, "self_89", "self_89", 200], [2025, "stable", "other", 270], [2025, "stable", "rare", 341], [2025, "stable", "stable", 3520], [2025, "stable", null, 660], [2025, "student", "mixed_special", 70], [2025, "student", "student", 780], [2025, "student", null, 1], [2025, null, "new_dec", 221], [2025, null, "new_nov", 301], [2025, null, "new_summer_autumn", 631], [2025, null, "stable", 540], [2026, "active_year_end", "undetermined", 420], [2026, "mixed_special", "mixed_special", 70], [2026, "new_dec", "stable", 220], [2026, "new_dec", null, 1], [2026, "new_nov", "stable", 100], [2026, "new_nov", null, 201], [2026, "new_summer_autumn", "rare", 130], [2026, "new_summer_autumn", null, 501], [2026, "other", "other", 340], [2026, "other", "undetermined", 270], [2026, "rare", "rare", 350], [2026, "rare", "stable", 341], [2026, "self_8788", "self_8788", 280], [2026, "self_89", "self_8788", 200], [2026, "stable", "rare", 290], [2026, "stable", "stable", 3810], [2026, "stable", null, 1050], [2026, "student", "stable", 270], [2026, "student", "student", 510], [2026, null, "new_nov", 300], [2026, null, "new_summer_autumn", 450], [2026, null, "self_89", 210], [2026, null, "stable", 541], [2026, null, "student", 230], [2026, null, "undetermined", 1]], "through": "2026-11", "synthetic": true}</script>
+<script>
+(() => {
+  const root = document.getElementById('portfolio-annual-chart');
+  const data = JSON.parse(document.getElementById('portfolio-year-data').textContent);
+  const table = root.querySelector('.annual-table');
+  const lastYear = Number(data.through.slice(0, 4));
+  const lastMonth = Number(data.through.slice(5, 7));
+  const years = Array.from({length: lastYear - 2023}, (_, index) => 2024 + index);
+  const format = new Intl.NumberFormat('ru-RU');
+  const percent = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 1});
+  const colors = {
+    2024: ['#fff1e2', '#a65410'],
+    2025: ['#e1f4ef', '#006f5b'],
+    2026: ['#e6eeff', '#144eac'],
+  };
+  // Each line keeps the same category across the three year palettes.
+  const categoryColors = {
+    stable: ['var(--orange)', 'var(--green)', 'var(--blue)'],
+    student: ['#bb3388', '#078259', '#416aab'],
+    self_8788: ['#b64613', '#238c98', '#2346a1'],
+    self_89: ['#9e7b0a', '#538627', '#684abc'],
+    mixed_special: ['#9a3972', '#315c4d', '#405892'],
+    undetermined: ['#ac6077', '#759f58', '#526586'],
+    new_dec: ['#c7245c', '#138fbc', '#6845dc'],
+    new_nov: ['#a57100', '#2caa55', '#3377b8'],
+    new_summer_autumn: ['#7644ad', '#549c8d', '#1787ba'],
+    active_year_end: ['#aa4c44', '#447b60', '#5354ad'],
+    rare: ['#855023', '#075440', '#26335c'],
+    other: ['#80631f', '#427d89', '#5d618d'],
+  };
+  const labels = {
+    stable: 'Устойчивая база', student: 'Студенты', self_8788: 'Самозанятые 87+88',
+    self_89: 'Самозанятые 89', mixed_special: 'Пересечение', undetermined: 'Устойчивость пока не определена',
+    new_dec: 'Новые в декабре', new_nov: 'Новые в ноябре', new_summer_autumn: 'Новые в июне–октябре',
+    active_year_end: 'Активны в ноябре и декабре', rare: 'Выплаты в 1–2 месяцах', other: 'Остальные',
+  };
+  const shelves = [
+    ['Устойчивая база', ['stable']],
+    ['Нестабильные коды', ['student', 'self_8788', 'self_89', 'mixed_special']],
+    ['Новые во второй части года', ['new_summer_autumn', 'new_nov', 'new_dec']],
+    ...['undetermined', 'active_year_end', 'rare', 'other'].map(key => [labels[key], [key]]),
+  ];
+  const categoryIndex = Object.keys(categoryColors);
+  const make = (tag, className = '', value = '') => {
+    const node = document.createElement(tag);
+    node.className = className;
+    node.textContent = value;
+    return node;
+  };
+  function tone(year, category) {
+    const hue = ((year - 2024) * 47 + categoryIndex.indexOf(category) * 31 + 360) % 360;
+    return categoryColors[category]?.[year - 2024] || `hsl(${hue} 54% 37%)`;
+  }
+
+  const mark = (year, key, category2025 = null, description = '') => {
+    const dot = make('span', 'dot');
+    const first = tone(year, key);
+    const split = year === 2024 && category2025;
+    dot.style.setProperty('--mark-fill', split ? `linear-gradient(90deg, ${first} 50%, ${tone(2025, category2025)} 50%)` : first);
+    dot.setAttribute('aria-hidden', 'true');
+    if (description) dot.dataset.tooltip = description;
+    return dot;
+  };
+
+  function roundPoints(cells, total) {
+    if (!total) return [];
+    const exact = cells.map(cell => cell[4] * 100 / total);
+    const rounded = exact.map(Math.floor);
+    const priority = exact.map((value, index) => ({index, remainder: value - rounded[index]}));
+    priority.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+    const remaining = 100 - rounded.reduce((sum, value) => sum + value, 0);
+    for (const {index} of priority.slice(0, remaining)) rounded[index] += 1;
+    return rounded;
+  }
+
+  function yearStyle(node, year) {
+    const [tint, ink] = colors[year] || ['#f1ecf9', '#543b88'];
+    node.style.setProperty('--year-tint', tint);
+    node.style.setProperty('--year-ink', ink);
+  }
+
+  function origin(row) {
+    const [year, category, firstYear, firstGroup, , category2025] = row;
+    const history = [`${firstYear} · ${labels[firstGroup]}`];
+    if (firstYear === 2024 && year >= 2025) {
+      history.push(`2025 · ${category2025 ? labels[category2025] : 'без выплат'}`);
+    }
+    if (year > 2025 && firstYear < year) history.push(`${year} · ${labels[category]}`);
+    return history.join(' → ');
+  }
+
+  function originMark(row) {
+    const [, , firstYear, firstGroup, count, category2025] = row;
+    return mark(firstYear, firstGroup, category2025, `${origin(row)} · ${format.format(count)} кл.`);
+  }
+
+  function amountFor(rows) {
+    return rows.reduce((total, row) => total + row[4], 0);
+  }
+
+  function share(amount, total) {
+    if (!total) return '—';
+    if (amount > 0 && amount / total < .001) return '<0,1 %';
+    return percent.format(amount / total);
+  }
+
+  function awaitingMonth(key, year) {
+    if (year !== lastYear) return '';
+    if (lastMonth < 11 && key === 'new_nov') return 'Ноябрь ещё не закрыт';
+    if (lastMonth < 12 && ['new_dec', 'active_year_end'].includes(key)) return 'Декабрь ещё не закрыт';
+    return '';
+  }
+
+  function markersFor(rows) {
+    const markers = make('div', 'markers');
+    for (const row of rows) {
+      for (let index = 0; index < row[6]; index += 1) markers.append(originMark(row));
+    }
+    return markers;
+  }
+
+  const yearData = years.map(year => {
+    const rows = data.cells.filter(cell => cell[0] === year);
+    const total = amountFor(rows);
+    const rounded = roundPoints(rows, total);
+    const groups = new Map();
+    rows.forEach((row, index) => {
+      const key = row[1];
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push([...row, rounded[index]]);
+    });
+    for (const entries of groups.values()) {
+      entries.sort((left, right) => right[4] - left[4]);
+    }
+    return {year, total, groups};
+  });
+
+  function appendBand(body, label, keys) {
+    const row = make('tr', 'band-row');
+    const title = make('th', '', label);
+    title.scope = 'row';
+    row.append(title);
+    for (const {total, groups} of yearData) {
+      const amount = keys.reduce((sum, key) => sum + amountFor(groups.get(key) || []), 0);
+      const cell = make('td', 'value-cell');
+      cell.append(make('span', 'headline-percentage', share(amount, total)));
+      row.append(cell);
+    }
+    body.append(row);
+  }
+
+  function appendCategory(body, key, nested) {
+    const featured = key === 'stable';
+    const row = make('tr', `shelf-row${nested ? ' sub-row' : ''}${featured ? ' featured-row' : ''}`);
+    const heading = make('th', 'row-heading');
+    heading.scope = 'row';
+    const toggle = make('button', 'row-toggle');
+    toggle.type = 'button';
+    const detailId = `portfolio-origins-${key}`;
+    toggle.setAttribute('aria-expanded', 'false');
+    toggle.setAttribute('aria-controls', detailId);
+    toggle.setAttribute('aria-label', `${labels[key]}. Откуда пришли клиенты`);
+    const arrow = make('span', 'disclosure-arrow');
+    arrow.setAttribute('aria-hidden', 'true');
+    const toggleText = make('span', featured ? 'feature-toggle-text' : '', labels[key]);
+    if (featured) toggleText.append(make('span', 'disclosure-label', 'Откуда пришли'));
+    toggle.append(arrow, toggleText);
+    heading.append(toggle);
+    row.append(heading);
+
+    const details = make('tr', 'detail-row');
+    details.id = detailId;
+    details.hidden = true;
+    const detailsCell = make('td');
+    detailsCell.colSpan = years.length + 1;
+    const detailsGrid = make('div', 'details-grid');
+    detailsGrid.style.setProperty('--years', years.length);
+    detailsGrid.append(make('div', 'detail-label', 'Откуда пришли клиенты'));
+    detailsCell.append(detailsGrid);
+    details.append(detailsCell);
+
+    for (const {year, total, groups} of yearData) {
+      const rows = groups.get(key) || [];
+      const amount = amountFor(rows);
+      const cell = make('td', 'value-cell');
+      cell.dataset.year = year;
+      const pending = !rows.length && awaitingMonth(key, year);
+      const number = make('span', `percentage${pending ? ' missing-value' : ''}`, pending ? '—' : share(amount, total));
+      if (pending) number.setAttribute('aria-label', pending);
+      const layout = make('div', 'value-layout');
+      layout.append(markersFor(rows), number);
+      cell.append(layout);
+      row.append(cell);
+
+      const detail = make('div');
+      detail.append(make('p', 'detail-total', pending || `${format.format(amount)} кл.`));
+      if (rows.length) {
+        const list = make('ul', 'origin-list');
+        for (const entry of rows) {
+          const item = make('li');
+          item.append(originMark(entry), make('span', '', origin(entry)), make('span', 'origin-count', format.format(entry[4])));
+          list.append(item);
+        }
+        detail.append(list);
+      }
+      detailsGrid.append(detail);
+    }
+
+    toggle.addEventListener('click', () => {
+      details.hidden = !details.hidden;
+      toggle.setAttribute('aria-expanded', String(!details.hidden));
+    });
+    body.append(row, details);
+  }
+
+  const end = new Date(`${data.through}-15T12:00:00Z`);
+  const period = new Intl.DateTimeFormat('ru-RU', {month: 'long', year: 'numeric', timeZone: 'UTC'}).format(end);
+  const dataLabel = data.synthetic ? 'Синтетические данные · ' : data.demo ? 'Условный пример · ' : '';
+  root.querySelector('[data-period]').textContent = `${dataLabel}По ${period} включительно · 1 кружок ≈ 1% клиентов года`;
+  const totals = root.querySelector('.year-totals');
+  const key = root.querySelector('.year-key');
+  const head = make('thead');
+  const headRow = make('tr');
+  const labelColumn = make('col', 'label-column');
+  const colgroup = make('colgroup');
+  colgroup.append(labelColumn);
+  const title = make('th', 'axis-title', 'Группа клиентов');
+  title.scope = 'col';
+  headRow.append(title);
+  for (const {year, total} of yearData) {
+    const legend = make('span', 'legend-chip year-chip', `Впервые в ${year}`);
+    yearStyle(legend, year);
+    key.append(legend);
+    const totalCard = make('div', 'year-total');
+    yearStyle(totalCard, year);
+    totalCard.append(make('span', 'year-total-year', String(year)),
+      make('strong', 'year-total-number', format.format(total)), make('span', 'year-total-unit', 'клиентов'));
+    totals.append(totalCard);
+
+    colgroup.append(make('col'));
+    const column = make('th');
+    column.scope = 'col';
+    const heading = make('span', 'year-heading', String(year));
+    yearStyle(heading, year);
+    column.append(heading);
+    headRow.append(column);
+  }
+  if (lastYear >= 2025) {
+    const example = make('span', 'legend-chip legend-note');
+    example.append(mark(2024, 'stable', 'rare'), make('span', '', 'Половины кружка показывают группы в 2024 и 2025'));
+    key.append(example);
+  }
+  head.append(headRow);
+  table.append(colgroup, head);
+  for (const [label, keys] of shelves) {
+    const nested = keys.length > 1;
+    if (!nested && keys[0] !== 'stable' && !yearData.some(({groups}) => groups.has(keys[0]))) continue;
+    const body = make('tbody');
+    if (nested) appendBand(body, label, keys);
+    for (const category of keys) {
+      appendCategory(body, category, nested);
+    }
+    table.append(body);
+  }
+
+  if (data.changes?.length) {
+    const movement = root.querySelector('.annual-movement');
+    const summaries = make('div', 'movement-columns');
+    movement.append(make('h2', '', 'Переход между годами'), summaries);
+    for (const year of years.slice(1)) {
+      const items = data.changes.filter(([changeYear]) => changeYear === year);
+      const count = (match) => items.reduce((sum, [, from, to, people]) => sum + (match(from, to) ? people : 0), 0);
+      const openYear = data.through.startsWith(String(year)) && !data.through.endsWith('-12');
+      const groups = [
+        ['Есть в обоих годах', count((from, to) => from && to)],
+        ['Появились после отсутствия в прошлом году', count((from) => !from)],
+        [openYear ? 'Пока без выплат в этом году' : 'Без выплат в новом году', count((from, to) => !to)],
+        ['Из устойчивой базы остались устойчивыми', count((from, to) => from === 'stable' && to === 'stable')],
+        ['Из устойчивой базы без выплат', count((from, to) => from === 'stable' && !to)],
+      ];
+      const summary = make('section');
+      const list = make('dl', 'text-small');
+      for (const [label, amount] of groups) {
+        const row = make('div');
+        row.append(make('dt', '', label), make('dd', 'tabular-nums', format.format(amount)));
+        list.append(row);
+      }
+      summary.append(make('h3', '', `${year - 1} → ${year}`), list);
+      summaries.append(summary);
+    }
+  }
+})();
+</script>
+</body></html>
