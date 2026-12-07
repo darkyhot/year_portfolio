@@ -7,6 +7,10 @@
     </div>
     <div class="year-totals" aria-label="Число клиентов по годам"></div>
   </header>
+  <div class="quality-controls">
+    <div class="quality-filters" role="group" aria-label="Признаки качества портфеля"></div>
+    <p class="quality-method" aria-live="polite" hidden></p>
+  </div>
   <p class="scroll-hint" id="comparison-hint">Прокрутите таблицу, чтобы сравнить все годы.</p>
   <div class="annual-comparison" role="region" aria-label="Сравнение состава портфеля по годам" tabindex="0">
     <table class="annual-table" aria-label="Доли групп в портфеле каждого года"></table>
@@ -71,6 +75,22 @@
   #portfolio-annual-chart .year-total-year { color: var(--year-ink); font-size: .75rem; font-weight: 700; }
   #portfolio-annual-chart .year-total-number { font-size: clamp(1.16rem, 2.2vw, 1.78rem); font-weight: 750; line-height: 1.1; white-space: nowrap; }
   #portfolio-annual-chart .year-total-unit { color: var(--muted-ink); font-size: .78rem; }
+  #portfolio-annual-chart .quality-controls { margin-block: -.35rem 1rem; }
+  #portfolio-annual-chart .quality-filters { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem; }
+  #portfolio-annual-chart .quality-button {
+    padding: .38rem .78rem;
+    color: var(--ink);
+    border: 1px solid var(--grid-line);
+    border-radius: 2rem;
+    background: var(--panel);
+    font: 650 .85rem/1.35 Inter, "Segoe UI", "Liberation Sans", Arial, sans-serif;
+    cursor: pointer;
+  }
+  #portfolio-annual-chart .quality-button[aria-pressed="true"] { color: white; border-color: var(--ink); background: var(--ink); }
+  #portfolio-annual-chart .quality-method { color: var(--muted-ink); font-size: .83rem; margin-block-start: .55rem; }
+  #portfolio-annual-chart .quality-result { color: var(--muted-ink); font-size: .78rem; font-weight: 600; margin-block-start: .32rem; }
+  #portfolio-annual-chart .quality-result:not([hidden]) { display: block; }
+  #portfolio-annual-chart .origin-count .quality-result { font-size: .71rem; }
   #portfolio-annual-chart .scroll-hint { display: none; color: var(--muted-ink); font-size: .8rem; margin-block-end: .45rem; }
   #portfolio-annual-chart .annual-comparison {
     overflow-x: auto;
@@ -116,7 +136,7 @@
     font: inherit;
     cursor: pointer;
   }
-  #portfolio-annual-chart .sub-row .row-toggle { padding-inline-start: .4rem; }
+  #portfolio-annual-chart .sub-row .row-toggle { padding-inline-start: .88rem; }
   #portfolio-annual-chart .disclosure-arrow {
     flex: none;
     width: .43rem;
@@ -133,25 +153,27 @@
   #portfolio-annual-chart .value-layout { display: flex; align-items: center; justify-content: space-between; gap: .42rem; }
   #portfolio-annual-chart .featured-row .value-layout { display: flex; align-items: flex-start; flex-direction: column-reverse; gap: .48rem; }
   #portfolio-annual-chart .percentage { white-space: nowrap; font-size: .95rem; font-weight: 610; }
-  #portfolio-annual-chart .headline-percentage { font-size: clamp(1.15rem, 2.1vw, 1.86rem); line-height: 1.1; font-weight: 750; letter-spacing: -.025em; }
+  #portfolio-annual-chart .headline-percentage { display: block; font-size: clamp(1.15rem, 2.1vw, 1.86rem); line-height: 1.1; font-weight: 750; letter-spacing: -.025em; }
   #portfolio-annual-chart .featured-row .percentage { font-size: clamp(1.4rem, 2.55vw, 2.1rem); }
-  #portfolio-annual-chart .missing-value { color: var(--muted-ink); }
   #portfolio-annual-chart .markers { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .25rem; width: min(100%, 12.5rem); min-width: 0; }
   #portfolio-annual-chart .featured-row .markers { gap: .3rem; width: min(100%, 17.4rem); }
   #portfolio-annual-chart .dot { display: inline-block; flex: none; width: .85rem; height: .85rem; border-radius: 50%; background: var(--mark-fill); }
   #portfolio-annual-chart .markers .dot { width: min(100%, .94rem); height: auto; aspect-ratio: 1; }
+  #portfolio-annual-chart .markers .dot.is-dimmed { opacity: .16; }
   #portfolio-annual-chart .featured-row .dot { width: min(100%, 1.18rem); }
   #portfolio-annual-chart .detail-row td { padding: 0; background: var(--subtle); }
   #portfolio-annual-chart .details-grid { display: grid; grid-template-columns: 26.5% repeat(var(--years), minmax(0, 1fr)); }
   #portfolio-annual-chart .details-grid > * { min-width: 0; padding: .72rem clamp(.68rem, 1.42vw, 1.35rem); }
   #portfolio-annual-chart .details-grid > * + * { border-inline-start: 1px solid var(--grid-line); }
   #portfolio-annual-chart .detail-label { color: var(--muted-ink); font-size: .8rem; font-weight: 650; }
-  #portfolio-annual-chart .detail-total { font-weight: 750; }
+  #portfolio-annual-chart .detail-note { margin-block-start: .35rem; font-weight: 400; }
+  #portfolio-annual-chart .detail-total { font-weight: 750; font-variant-numeric: tabular-nums; }
   #portfolio-annual-chart .origin-list { list-style: none; margin-block: .35rem 0; padding: 0; }
   #portfolio-annual-chart .origin-list li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: .42rem; padding-block: .32rem; font-size: .83rem; }
   #portfolio-annual-chart .origin-list li + li { border-block-start: 1px solid var(--grid-line); }
   #portfolio-annual-chart .origin-list .dot { align-self: start; margin-block-start: .17rem; }
-  #portfolio-annual-chart .origin-count { color: var(--muted-ink); font-weight: 650; white-space: nowrap; }
+  #portfolio-annual-chart .origin-label { overflow-wrap: anywhere; }
+  #portfolio-annual-chart .origin-count { color: var(--muted-ink); font-weight: 650; font-variant-numeric: tabular-nums; text-align: end; white-space: nowrap; }
   #portfolio-annual-chart .annual-movement:not(:empty) { margin-block-start: 1.45rem; }
   #portfolio-annual-chart .annual-movement h2 { font-size: 1.5rem; letter-spacing: -.028em; }
   #portfolio-annual-chart .movement-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: .8rem; margin-block-start: .75rem; }
@@ -160,7 +182,7 @@
   #portfolio-annual-chart dl div { display: flex; justify-content: space-between; gap: .75rem; padding-block: .22rem; }
   #portfolio-annual-chart dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
   @media (max-width: 1120px) {
-    #portfolio-annual-chart .report-header { grid-template-columns: 1fr; }
+    #portfolio-annual-chart .report-header { grid-template-columns: minmax(0, 1fr); }
     #portfolio-annual-chart .year-totals { justify-content: start; }
   }
   @media (max-width: 790px) {
@@ -171,8 +193,10 @@
     #portfolio-annual-chart .band-row th { background: var(--band); }
   }
   @media (max-width: 550px) {
+    #portfolio-annual-chart .legend-note { white-space: normal; }
     #portfolio-annual-chart .year-totals { grid-auto-columns: minmax(0, 1fr); }
-    #portfolio-annual-chart .year-total { padding-inline: .55rem; }
+    #portfolio-annual-chart .year-total { padding-inline: .4rem; min-width: 0; container-type: inline-size; }
+    #portfolio-annual-chart .year-total-number { font-size: clamp(.75rem, 17cqi, 1.16rem); }
   }
   @media (prefers-reduced-motion: reduce) {
     #portfolio-annual-chart .disclosure-arrow { transition: none; }
@@ -180,56 +204,7 @@
 </style>
 
 <script type="application/json" id="portfolio-year-data">
-{
-  "demo": true,
-  "through": "2026-11",
-  "cells": [
-    [2024,"stable",2024,"stable",51,null],
-    [2024,"student",2024,"student",11,null],
-    [2024,"self_8788",2024,"self_8788",4,null],
-    [2024,"self_89",2024,"self_89",3,null],
-    [2024,"mixed_special",2024,"mixed_special",2,null],
-    [2024,"new_dec",2024,"new_dec",4,null],
-    [2024,"new_nov",2024,"new_nov",4,null],
-    [2024,"new_summer_autumn",2024,"new_summer_autumn",2,null],
-    [2024,"active_year_end",2024,"active_year_end",5,null],
-    [2024,"rare",2024,"rare",8,null],
-    [2024,"other",2024,"other",6,null],
-    [2025,"stable",2024,"stable",40,"stable"],
-    [2025,"stable",2024,"rare",4,"stable"],
-    [2025,"stable",2025,"stable",9,"stable"],
-    [2025,"student",2024,"student",7,"student"],
-    [2025,"student",2025,"student",4,"student"],
-    [2025,"self_8788",2024,"self_89",2,"self_8788"],
-    [2025,"self_8788",2025,"self_8788",3,"self_8788"],
-    [2025,"self_89",2025,"self_89",3,"self_89"],
-    [2025,"mixed_special",2024,"student",2,"mixed_special"],
-    [2025,"new_dec",2025,"new_dec",4,"new_dec"],
-    [2025,"new_nov",2025,"new_nov",4,"new_nov"],
-    [2025,"new_summer_autumn",2025,"new_summer_autumn",3,"new_summer_autumn"],
-    [2025,"active_year_end",2024,"active_year_end",4,"active_year_end"],
-    [2025,"rare",2024,"stable",3,"rare"],
-    [2025,"rare",2024,"rare",2,"rare"],
-    [2025,"other",2024,"other",6,"other"],
-    [2026,"stable",2024,"stable",3,"rare"],
-    [2026,"stable",2024,"stable",33,"stable"],
-    [2026,"stable",2024,"student",4,"student"],
-    [2026,"stable",2025,"new_nov",8,"new_nov"],
-    [2026,"stable",2026,"stable",7,null],
-    [2026,"student",2024,"student",4,"student"],
-    [2026,"student",2026,"student",6,null],
-    [2026,"self_8788",2025,"self_89",3,"self_89"],
-    [2026,"self_8788",2026,"self_8788",2,null],
-    [2026,"self_89",2024,"self_89",3,"self_89"],
-    [2026,"mixed_special",2026,"mixed_special",2,null],
-    [2026,"undetermined",2024,"stable",4,"stable"],
-    [2026,"undetermined",2025,"rare",2,"rare"],
-    [2026,"new_nov",2026,"new_nov",5,null],
-    [2026,"new_summer_autumn",2026,"new_summer_autumn",4,null],
-    [2026,"rare",2025,"rare",6,"rare"],
-    [2026,"other",2024,"other",4,"other"]
-  ]
-}
+{"cells":[[2024,"mixed_special",2024,"mixed_special",1,null,[[0,1]]],[2024,"new_active_long",2024,"new_active_long",581,null,[[0,581]]],[2024,"new_active_short",2024,"new_active_short",512,null,[[0,511],[2,1]]],[2024,"other",2024,"other",951,null,[[0,951]]],[2024,"rare",2024,"rare",353,null,[[0,353]]],[2024,"self_8788",2024,"self_8788",281,null,[[0,281]]],[2024,"self_89",2024,"self_89",200,null,[[0,200]]],[2024,"stable",2024,"stable",5232,null,[[8,1844],[9,65],[10,1177],[11,65],[14,1951],[15,130]]],[2024,"student",2024,"student",851,null,[[0,267],[2,329],[6,255]]],[2024,"tik_cik",2024,"tik_cik",190,null,[[0,190]]],[2025,"mixed_special",2024,"student",70,"mixed_special",[[2,70]]],[2025,"new_active_long",2025,"new_active_long",630,"new_active_long",[[0,630]]],[2025,"new_active_short",2025,"new_active_short",523,"new_active_short",[[0,523]]],[2025,"other",2024,"other",760,"other",[[0,760]]],[2025,"other",2024,"rare",1,"other",[[0,1]]],[2025,"other",2024,"stable",270,"other",[[2,68],[6,202]]],[2025,"other",2025,"other",1,"other",[[0,1]]],[2025,"rare",2024,"rare",350,"rare",[[0,350]]],[2025,"rare",2024,"stable",341,"rare",[[2,86],[6,255]]],[2025,"rare",2025,"rare",1,"rare",[[0,1]]],[2025,"self_8788",2024,"self_8788",280,"self_8788",[[0,280]]],[2025,"self_89",2024,"self_89",200,"self_89",[[0,200]]],[2025,"stable",2024,"new_active_long",580,"stable",[[8,580]]],[2025,"stable",2024,"new_active_short",510,"stable",[[8,510]]],[2025,"stable",2024,"stable",3961,"stable",[[6,1],[10,1480],[11,110],[14,2040],[15,330]]],[2025,"stable",2025,"stable",540,"stable",[[8,540]]],[2025,"student",2024,"student",780,"student",[[2,196],[6,584]]],[2025,"student",2025,"student",1,"student",[[0,1]]],[2025,"student_tik_cik",2025,"student_tik_cik",170,"student_tik_cik",[[0,170]]],[2025,"tik_cik",2024,"tik_cik",190,"tik_cik",[[0,190]]],[2026,"mixed_special",2024,"student",70,"mixed_special",[[0,70]]],[2026,"new_active_long",2026,"new_active_long",452,null,[[0,452]]],[2026,"new_active_short",2026,"new_active_short",303,null,[[0,302],[1,1]]],[2026,"other",2024,"other",340,"other",[[0,340]]],[2026,"other",2026,"other",1,null,[[0,1]]],[2026,"rare",2024,"new_active_short",290,"stable",[[2,290]]],[2026,"rare",2024,"rare",350,"rare",[[0,350]]],[2026,"rare",2024,"stable",1,"stable",[[7,1]]],[2026,"rare",2025,"new_active_long",130,"new_active_long",[[0,130]]],[2026,"rare",2026,"rare",2,null,[[0,2]]],[2026,"self_8788",2024,"self_8788",280,"self_8788",[[0,280]]],[2026,"self_8788",2024,"self_89",200,"self_89",[[0,200]]],[2026,"self_89",2026,"self_89",210,null,[[0,210]]],[2026,"stable",2024,"new_active_long",580,"stable",[[10,580]]],[2026,"stable",2024,"new_active_short",220,"stable",[[10,220]]],[2026,"stable",2024,"other",190,null,[[8,190]]],[2026,"stable",2024,"stable",341,"rare",[[8,341]]],[2026,"stable",2024,"stable",3160,"stable",[[14,2720],[15,440]]],[2026,"stable",2024,"student",270,"student",[[14,270]]],[2026,"stable",2024,"student",1,null,[[8,1]]],[2026,"stable",2024,"tik_cik",190,"tik_cik",[[9,190]]],[2026,"stable",2025,"new_active_short",320,"new_active_short",[[8,320]]],[2026,"stable",2025,"stable",290,"stable",[[10,290]]],[2026,"stable",2026,"stable",351,null,[[8,351]]],[2026,"student",2024,"student",510,"student",[[6,510]]],[2026,"student",2025,"student",1,"student",[[0,1]]],[2026,"student",2026,"student",233,null,[[0,232],[8,1]]],[2026,"student_tik_cik",2025,"student_tik_cik",170,"student_tik_cik",[[0,170]]],[2026,"student_tik_cik",2026,"student_tik_cik",1,null,[[0,1]]],[2026,"tik_cik",2026,"tik_cik",97,null,[[0,95],[8,2]]],[2026,"undetermined",2024,"other",420,"other",[[0,420]]],[2026,"undetermined",2024,"stable",270,"other",[[0,270]]],[2026,"undetermined",2025,"new_active_short",1,"new_active_short",[[8,1]]],[2026,"undetermined",2026,"undetermined",1,null,[[0,1]]]],"changes":[[2025,"mixed_special",null,1],[2025,"new_active_long","stable",580],[2025,"new_active_long",null,1],[2025,"new_active_short","stable",510],[2025,"new_active_short",null,2],[2025,"other","other",760],[2025,"other",null,191],[2025,"rare","other",1],[2025,"rare","rare",350],[2025,"rare",null,2],[2025,"self_8788","self_8788",280],[2025,"self_8788",null,1],[2025,"self_89","self_89",200],[2025,"stable","other",270],[2025,"stable","rare",341],[2025,"stable","stable",3961],[2025,"stable",null,660],[2025,"student","mixed_special",70],[2025,"student","student",780],[2025,"student",null,1],[2025,"tik_cik","tik_cik",190],[2025,null,"new_active_long",630],[2025,null,"new_active_short",523],[2025,null,"other",1],[2025,null,"rare",1],[2025,null,"stable",540],[2025,null,"student",1],[2025,null,"student_tik_cik",170],[2026,"mixed_special","mixed_special",70],[2026,"new_active_long","rare",130],[2026,"new_active_long",null,500],[2026,"new_active_short","stable",320],[2026,"new_active_short","undetermined",1],[2026,"new_active_short",null,202],[2026,"other","other",340],[2026,"other","undetermined",690],[2026,"other",null,2],[2026,"rare","rare",350],[2026,"rare","stable",341],[2026,"rare",null,1],[2026,"self_8788","self_8788",280],[2026,"self_89","self_8788",200],[2026,"stable","rare",291],[2026,"stable","stable",4250],[2026,"stable",null,1050],[2026,"student","stable",270],[2026,"student","student",511],[2026,"student_tik_cik","student_tik_cik",170],[2026,"tik_cik","stable",190],[2026,null,"new_active_long",452],[2026,null,"new_active_short",303],[2026,null,"other",1],[2026,null,"rare",2],[2026,null,"self_89",210],[2026,null,"stable",542],[2026,null,"student",233],[2026,null,"student_tik_cik",1],[2026,null,"tik_cik",97],[2026,null,"undetermined",1]],"through":"2026-11","synthetic":true,"tenure_history_from":"2022-01","missing_tenure_months":[]}
 </script>
 <script>
 (() => {
@@ -237,10 +212,10 @@
   const data = JSON.parse(document.getElementById('portfolio-year-data').textContent);
   const table = root.querySelector('.annual-table');
   const lastYear = Number(data.through.slice(0, 4));
-  const lastMonth = Number(data.through.slice(5, 7));
   const years = Array.from({length: lastYear - 2023}, (_, index) => 2024 + index);
   const format = new Intl.NumberFormat('ru-RU');
   const percent = new Intl.NumberFormat('ru-RU', {style: 'percent', maximumFractionDigits: 1});
+  const tenthsInFullShare = 1000;
   const colors = {
     2024: ['#fff1e2', '#a65410'],
     2025: ['#e1f4ef', '#006f5b'],
@@ -253,26 +228,41 @@
     self_8788: ['#b64613', '#238c98', '#2346a1'],
     self_89: ['#9e7b0a', '#538627', '#684abc'],
     mixed_special: ['#9a3972', '#315c4d', '#405892'],
+    tik_cik: ['#b95607', '#3d7755', '#245fc7'],
+    student_tik_cik: ['#88426a', '#087d73', '#5544a8'],
     undetermined: ['#ac6077', '#759f58', '#526586'],
-    new_dec: ['#c7245c', '#138fbc', '#6845dc'],
-    new_nov: ['#a57100', '#2caa55', '#3377b8'],
-    new_summer_autumn: ['#7644ad', '#549c8d', '#1787ba'],
-    active_year_end: ['#aa4c44', '#447b60', '#5354ad'],
+    new_active_short: ['#c7245c', '#138fbc', '#6845dc'],
+    new_active_long: ['#7644ad', '#549c8d', '#1787ba'],
     rare: ['#855023', '#075440', '#26335c'],
     other: ['#80631f', '#427d89', '#5d618d'],
   };
   const labels = {
     stable: 'Устойчивая база', student: 'Студенты', self_8788: 'Самозанятые 87+88',
-    self_89: 'Самозанятые 89', mixed_special: 'Пересечение', undetermined: 'Устойчивость пока не определена',
-    new_dec: 'Новые в декабре', new_nov: 'Новые в ноябре', new_summer_autumn: 'Новые в июне–октябре',
-    active_year_end: 'Активны в ноябре и декабре', rare: 'Выплаты в 1–2 месяцах', other: 'Остальные',
+    self_89: 'Самозанятые 89', mixed_special: 'Пересечение', tik_cik: 'ТИК/ЦИК', student_tik_cik: 'Студенты + ТИК/ЦИК',
+    undetermined: 'Устойчивость пока не определена',
+    new_active_short: 'Новые, 1–2 месяца выплат', new_active_long: 'Новые, 3–7 месяцев выплат',
+    rare: 'Выплаты в 1–2 месяцах', other: 'Прочие выплаты в 3–7 месяцах',
+  };
+  const categoryNotes = {
+    undetermined: 'Клиент ещё может набрать 8 месяцев с выплатами до конца года. Например, к концу ноября выплаты были в 7 месяцах. Выплата в декабре даст восьмой месяц.',
+    new_active_short: 'Выплаты пришлись на два последних закрытых месяца. При одном активном месяце выплата была в последнем.',
+    new_active_long: 'Есть выплата в последнем закрытом месяце. Между первой и последней выплатами допустим один пустой месяц.',
+    other: 'Клиенты с выплатами в 3–7 месяцах, которые остались после отбора специальных групп, активных новых клиентов и тех, кто ещё может набрать 8 месяцев.',
   };
   const shelves = [
-    ['Устойчивая база', ['stable']],
-    ['Нестабильные коды', ['student', 'self_8788', 'self_89', 'mixed_special']],
-    ['Новые во второй части года', ['new_summer_autumn', 'new_nov', 'new_dec']],
-    ...['undetermined', 'active_year_end', 'rare', 'other'].map(key => [labels[key], [key]]),
+    ['Устойчивость портфеля', ['stable', 'undetermined']],
+    ['Нестабильные группы', ['student', 'self_8788', 'self_89', 'mixed_special', 'tik_cik', 'student_tik_cik']],
+    ['Новые с выплатами на конец периода', ['new_active_short', 'new_active_long']],
+    ['Ротации', ['rare', 'other']],
   ];
+  const qualityOptions = [
+    {bit: 1, label: 'Преимущественно ГПХ', rule: 'ГПХ: больше 80% суммы портфельных выплат за год приходится на код 49.'},
+    {bit: 2, label: 'Стаж 1+', rule: 'Стаж 1+: выплаты в 8 или более месяцах предыдущего календарного года.'},
+    {bit: 4, label: 'Стаж 2+', rule: 'Стаж 2+: выплаты в 8 или более месяцах каждого из двух предыдущих календарных лет.'},
+    {bit: 8, label: 'Регулярность', rule: 'Регулярность: выплаты в 8 или более из последних 12 закрытых месяцев и максимум один пропуск между первой и последней выплатами в этом окне.'},
+  ];
+  const qualityDots = [];
+  const qualityResults = [];
   const categoryIndex = Object.keys(categoryColors);
   const make = (tag, className = '', value = '') => {
     const node = document.createElement(tag);
@@ -295,13 +285,13 @@
     return dot;
   };
 
-  function roundPoints(cells, total) {
+  function roundPoints(counts, total, points, target = points) {
     if (!total) return [];
-    const exact = cells.map(cell => cell[4] * 100 / total);
+    const exact = counts.map(count => count * points / total);
     const rounded = exact.map(Math.floor);
     const priority = exact.map((value, index) => ({index, remainder: value - rounded[index]}));
     priority.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
-    const remaining = 100 - rounded.reduce((sum, value) => sum + value, 0);
+    const remaining = target - rounded.reduce((sum, value) => sum + value, 0);
     for (const {index} of priority.slice(0, remaining)) rounded[index] += 1;
     return rounded;
   }
@@ -337,17 +327,29 @@
     return percent.format(amount / total);
   }
 
-  function awaitingMonth(key, year) {
-    if (year !== lastYear) return '';
-    if (lastMonth < 11 && key === 'new_nov') return 'Ноябрь ещё не закрыт';
-    if (lastMonth < 12 && ['new_dec', 'active_year_end'].includes(key)) return 'Декабрь ещё не закрыт';
-    return '';
+  function qualityResultFor(rows, compact = false) {
+    const result = make('span', 'quality-result');
+    result.hidden = true;
+    const counts = Array(16).fill(0);
+    for (const row of rows) {
+      for (const [mask, count] of row[6]) counts[mask] += count;
+    }
+    qualityResults.push({result, counts, total: amountFor(rows), compact});
+    return result;
   }
 
   function markersFor(rows) {
     const markers = make('div', 'markers');
     for (const row of rows) {
-      for (let index = 0; index < row[6]; index += 1) markers.append(originMark(row));
+      const profile = row[6];
+      const parts = roundPoints(profile.map(([, count]) => count), row[4], row[7]);
+      profile.forEach(([mask], part) => {
+        for (let index = 0; index < parts[part]; index += 1) {
+          const dot = originMark(row);
+          qualityDots.push({dot, mask});
+          markers.append(dot);
+        }
+      });
     }
     return markers;
   }
@@ -355,12 +357,12 @@
   const yearData = years.map(year => {
     const rows = data.cells.filter(cell => cell[0] === year);
     const total = amountFor(rows);
-    const rounded = roundPoints(rows, total);
+    const rounded = roundPoints(rows.map(row => row[4]), total, 100);
     const groups = new Map();
     rows.forEach((row, index) => {
       const key = row[1];
       if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push([...row, rounded[index]]);
+      groups.get(key).push([...row.slice(0, 6), row[6] || [[0, row[4]]], rounded[index]]);
     });
     for (const entries of groups.values()) {
       entries.sort((left, right) => right[4] - left[4]);
@@ -368,23 +370,39 @@
     return {year, total, groups};
   });
 
-  function appendBand(body, label, keys) {
+  const sharesByShelf = shelves.map(() => new Map());
+  for (const {year, total, groups} of yearData) {
+    const countsByShelf = shelves.map(([, keys]) => keys.map(key => amountFor(groups.get(key) || [])));
+    const shelfCounts = countsByShelf.map(counts => counts.reduce((sum, count) => sum + count, 0));
+    const roundedShelves = roundPoints(shelfCounts, total, tenthsInFullShare);
+
+    shelves.forEach(([, keys], index) => {
+      const parent = roundedShelves[index] || 0;
+      const rounded = roundPoints(countsByShelf[index], total, tenthsInFullShare, parent);
+      const children = new Map(keys.map((key, childIndex) => [key, rounded[childIndex] || 0]));
+      sharesByShelf[index].set(year, {parent, children});
+    });
+  }
+
+  function appendBand(body, label, keys, shares) {
     const row = make('tr', 'band-row');
     const title = make('th', '', label);
     title.scope = 'row';
     row.append(title);
-    for (const {total, groups} of yearData) {
-      const amount = keys.reduce((sum, key) => sum + amountFor(groups.get(key) || []), 0);
+    for (const {year, total, groups} of yearData) {
+      const rows = keys.flatMap(key => groups.get(key) || []);
       const cell = make('td', 'value-cell');
-      cell.append(make('span', 'headline-percentage', share(amount, total)));
+      const parent = shares.get(year).parent;
+      cell.append(make('span', 'headline-percentage', total ? percent.format(parent / tenthsInFullShare) : '—'));
+      cell.append(qualityResultFor(rows));
       row.append(cell);
     }
     body.append(row);
   }
 
-  function appendCategory(body, key, nested) {
+  function appendCategory(body, key, shares) {
     const featured = key === 'stable';
-    const row = make('tr', `shelf-row${nested ? ' sub-row' : ''}${featured ? ' featured-row' : ''}`);
+    const row = make('tr', `shelf-row sub-row${featured ? ' featured-row' : ''}`);
     const heading = make('th', 'row-heading');
     heading.scope = 'row';
     const toggle = make('button', 'row-toggle');
@@ -408,7 +426,9 @@
     detailsCell.colSpan = years.length + 1;
     const detailsGrid = make('div', 'details-grid');
     detailsGrid.style.setProperty('--years', years.length);
-    detailsGrid.append(make('div', 'detail-label', 'Откуда пришли клиенты'));
+    const detailLabel = make('div', 'detail-label', 'Откуда пришли клиенты');
+    if (categoryNotes[key]) detailLabel.append(make('p', 'detail-note', categoryNotes[key]));
+    detailsGrid.append(detailLabel);
     detailsCell.append(detailsGrid);
     details.append(detailsCell);
 
@@ -417,21 +437,25 @@
       const amount = amountFor(rows);
       const cell = make('td', 'value-cell');
       cell.dataset.year = year;
-      const pending = !rows.length && awaitingMonth(key, year);
-      const number = make('span', `percentage${pending ? ' missing-value' : ''}`, pending ? '—' : share(amount, total));
-      if (pending) number.setAttribute('aria-label', pending);
+      const rounded = shares.get(year).children.get(key);
+      const displayedShare = total ? percent.format(rounded / tenthsInFullShare) : '—';
+      const number = make('span', 'percentage', displayedShare);
       const layout = make('div', 'value-layout');
       layout.append(markersFor(rows), number);
       cell.append(layout);
+      cell.append(qualityResultFor(rows));
       row.append(cell);
 
       const detail = make('div');
-      detail.append(make('p', 'detail-total', pending || `${format.format(amount)} кл.`));
+      detail.append(make('p', 'detail-total', `${format.format(amount)}\u00a0кл.`));
       if (rows.length) {
+        detail.append(qualityResultFor(rows));
         const list = make('ul', 'origin-list');
         for (const entry of rows) {
           const item = make('li');
-          item.append(originMark(entry), make('span', '', origin(entry)), make('span', 'origin-count', format.format(entry[4])));
+          const count = make('span', 'origin-count', format.format(entry[4]));
+          count.append(qualityResultFor([entry], true));
+          item.append(originMark(entry), make('span', 'origin-label', origin(entry)), count);
           list.append(item);
         }
         detail.append(list);
@@ -461,7 +485,7 @@
   title.scope = 'col';
   headRow.append(title);
   for (const {year, total} of yearData) {
-    const legend = make('span', 'legend-chip year-chip', `Впервые в ${year}`);
+    const legend = make('span', 'legend-chip year-chip', `С ${year} в отчёте`);
     yearStyle(legend, year);
     key.append(legend);
     const totalCard = make('div', 'year-total');
@@ -485,15 +509,53 @@
   }
   head.append(headRow);
   table.append(colgroup, head);
-  for (const [label, keys] of shelves) {
-    const nested = keys.length > 1;
-    if (!nested && keys[0] !== 'stable' && !yearData.some(({groups}) => groups.has(keys[0]))) continue;
+  shelves.forEach(([label, keys], index) => {
     const body = make('tbody');
-    if (nested) appendBand(body, label, keys);
+    const shares = sharesByShelf[index];
+    appendBand(body, label, keys, shares);
     for (const category of keys) {
-      appendCategory(body, category, nested);
+      appendCategory(body, category, shares);
     }
     table.append(body);
+  });
+
+  const filters = root.querySelector('.quality-filters');
+  const filterMethod = root.querySelector('.quality-method');
+  const filterButtons = new Map();
+  let selectedQuality = 0;
+  for (const {bit, label} of [{bit: 0, label: 'Все клиенты'}, ...qualityOptions]) {
+    const button = make('button', 'quality-button', label);
+    button.type = 'button';
+    button.dataset.quality = bit;
+    button.setAttribute('aria-pressed', String(bit === 0));
+    button.addEventListener('click', () => {
+      selectedQuality = bit ? selectedQuality ^ bit : 0;
+      for (const [flag, control] of filterButtons) {
+        control.setAttribute('aria-pressed', String(flag ? (selectedQuality & flag) !== 0 : selectedQuality === 0));
+      }
+      const activeOptions = qualityOptions.filter(option => selectedQuality & option.bit);
+      const methods = activeOptions.map(option => option.rule);
+      if ((selectedQuality & 6) && data.tenure_history_from) {
+        methods.push(`Для стажа учитываются выплаты с ${data.tenure_history_from.slice(0, 4)} года.`);
+        if (data.missing_tenure_months?.length) {
+          methods.push(`В архиве нет ведомостей за ${format.format(data.missing_tenure_months.length)} мес. Стаж показан по подтверждённым выплатам.`);
+        }
+      }
+      if (activeOptions.length > 1) methods.push('Подсвечены клиенты, которые подходят под все выбранные условия.');
+      filterMethod.textContent = methods.join(' ');
+      filterMethod.hidden = !selectedQuality;
+      for (const {dot, mask} of qualityDots) {
+        dot.classList.toggle('is-dimmed', (mask & selectedQuality) !== selectedQuality);
+      }
+      for (const {result, counts, total, compact} of qualityResults) {
+        result.hidden = !selectedQuality || !total;
+        if (result.hidden) continue;
+        const matched = counts.reduce((sum, count, mask) => (mask & selectedQuality) === selectedQuality ? sum + count : sum, 0);
+        result.textContent = compact ? `из них ${format.format(matched)}` : `${share(matched, total)} внутри группы · ${format.format(matched)}\u00a0кл.`;
+      }
+    });
+    filterButtons.set(bit, button);
+    filters.append(button);
   }
 
   if (data.changes?.length) {
