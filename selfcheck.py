@@ -13,7 +13,7 @@ from portfolio import (
 
 
 SETUP = r'''
-create temp table uzp_data_payroll_m (
+create temp table mis_data_payroll_m (
     report_dt date, epk_id bigint, enrollment_type int, amt numeric,
     agrmnt_num text default 'Договор', enrollment_kind_descr text default 'Основные',
     market_share_flag_name text default 'Рынок', sys_tb_id int default 38,
@@ -31,9 +31,9 @@ insert into uzp_dim_education_organization values ('222');
 create temp table uzp_data_epk_consolidation (U&"\0069nn" text, reference_holding_name text);
 create temp table uzp_dim_type_inn_np_nfl (U&"\0069nn" text, group_id int);
 insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('111', 8);
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
 select dt::date, -1, 3, 1000 from generate_series(date '2022-01-01', date '2026-11-01', interval '1 month') dt;
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
 select dt::date, f.id, f.code, f.amount
 from (values
     (101, 1, date '2024-01-01', date '2024-08-01', 3000),
@@ -55,10 +55,10 @@ from (values
     (110, 1, date '2026-01-01', date '2026-07-01', 3000)
 ) f(id, code, start_date, end_date, amount)
 cross join lateral generate_series(f.start_date, f.end_date, interval '1 month') dt;
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn") values
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn") values
     ('2024-02-01', 111, 1, 200, '222'), ('2024-02-01', 112, 1, 2500, '111');
 
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn")
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn")
 select make_date(f.year, m, 1), f.id, f.code, f.amt, f.org
 from (values
     (113, 2026, 1, 3000, '333', array[1,2,3,4,5,6,7,8]),
@@ -101,14 +101,14 @@ from (values
     (136, 2025, 1, 3000, '111', array[11])
 ) f(id, year, code, amt, org, months)
 cross join lateral unnest(f.months) m;
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, enrollment_kind_descr, market_share_flag_name) values
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, enrollment_kind_descr, market_share_flag_name) values
     ('2023-11-01', 120, 1, 3000, null, null), ('2023-12-01', 120, 1, 3000, null, null);
 '''
 
 
 EDGE_AMOUNTS = r'''
 insert into uzp_dim_enrollment_type values (50, false, true), (51, true, false);
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, sys_gosb_id, U&"\0069nn", enrollment_kind_descr)
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, sys_gosb_id, U&"\0069nn", enrollment_kind_descr)
 select date '2024-03-01', e.*
 from (values
     (201, 1, 3000, 1, '111', 'Основные'), (201, 1, -700, 1, '111', 'Основные'),
@@ -175,7 +175,7 @@ with paths(path_id, clients, year_2024, year_2025, year_2026) as (values
     ('student_tik_cik', array[3,4,6,9,10,11], array[1,2]),
     ('gph', array[1,2,3,4,5,6,7,8,9,10,11,12], array[49])
 )
-insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn")
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn")
 select make_date(activity.year, month.number, 1), p.path_id * 100000 + client.number,
     code.number, case when code.number = 2 then 200 else 3100 end,
     case when activity.name in ('tik_cik', 'student_tik_cik') and code.number = 1 then '333' else '111' end

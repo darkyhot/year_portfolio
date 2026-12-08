@@ -40,7 +40,7 @@ with exceptions as (
                     else m.sys_gosb_id
                 end as gosb,
                 case when m.U&"\0069nn" = 'Не определено' then '0' else m.U&"\0069nn" end as org
-            from {schema}.uzp_data_payroll_m m
+            from {schema}.mis_data_payroll_m m
             where m.report_dt >= %(tenure_start)s and m.report_dt < %(period_end)s
         ) p
         left join {schema}.uzp_dim_enrollment_type d

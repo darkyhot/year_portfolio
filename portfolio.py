@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent
 REPORT_START = date(2024, 1, 1)
 TENURE_START = REPORT_START.replace(year=REPORT_START.year - 2)
 SOURCES = (
-    'uzp_data_payroll_m', 'uzp_dim_education_organization',
+    'mis_data_payroll_m', 'uzp_dim_education_organization',
     'uzp_dim_enrollment_type', 'uzp_data_epk_consolidation', 'uzp_dim_type_inn_np_nfl',
 )
 STAGE_SQL = (ROOT / 'portfolio_month.sql').read_text(encoding='utf-8')
