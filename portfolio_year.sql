@@ -8,13 +8,15 @@ with totals as (
         bool_or(tik_cik) as tik_cik,
         count(*) filter (where non_tik_cik) as non_tik_months,
         sum(portfolio_amt) as portfolio_amt, sum(gph_amt) as gph_amt
-    from portfolio_monthly
+    from portfolio_rows
+    where epk_id is not null and month_start >= %(report_start)s
     group by epk_id, extract(year from month_start)
 ), tenure_inputs as (
     select epk_id, year, active_months from totals
     union all
-    select epk_id, extract(year from month_start)::int as year, count(*) as active_months
-    from portfolio_tenure_monthly
+    select epk_id, extract(year from month_start)::int as year, count(distinct month_start) as active_months
+    from portfolio_rows
+    where epk_id is not null and month_start < %(report_start)s
     group by epk_id, extract(year from month_start)
 ), tenure as (
     select epk_id, year,
@@ -27,8 +29,9 @@ with totals as (
         max(month_no) - min(month_no) + 1 - count(*) as missing_months
     from (
         select epk_id, extract(year from month_start)::int * 12 + extract(month from month_start)::int as month_no
-        from portfolio_monthly
+        from portfolio_rows
         where %(last_month)s < 12
+          and epk_id is not null and month_start >= %(report_start)s
           and month_start >= make_date(%(last_year)s, %(last_month)s, 1) - interval '11 months'
     ) months
     group by epk_id

@@ -4,6 +4,7 @@ import json
 from datetime import date
 from pathlib import Path
 import re
+from time import perf_counter
 
 
 ROOT = Path(__file__).resolve().parent
@@ -14,9 +15,19 @@ SOURCES = (
     'uzp_data_payroll_m', 'uzp_dim_education_organization',
     'uzp_dim_enrollment_type', 'uzp_data_epk_consolidation', 'uzp_dim_type_inn_np_nfl',
 )
-MONTH_SQL = (ROOT / 'portfolio_month.sql').read_text(encoding='utf-8')
+STAGE_SQL = (ROOT / 'portfolio_month.sql').read_text(encoding='utf-8')
 YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
+MONTH_STATS_SQL = '''
+    select month_start, count(*) as snapshots, sum(people)::bigint as people, sum(fot_amt) as fot_amt
+    from (
+        select month_start, report_dt, count(epk_id) as people, sum(fot_amt) as fot_amt
+        from portfolio_rows
+        group by month_start, report_dt
+    ) days
+    group by month_start
+    order by month_start
+'''
 
 
 def _next_month(month):
@@ -39,57 +50,53 @@ def _check_balance(data, last_year):
             raise ValueError(f'Годовой баланс за {year} год не сходится')
 
 
-def calculate(connection, through, progress=print):
-    """Выполнить помесячный отбор в одной транзакции и вернуть агрегаты."""
+def calculate(connection, through, progress=print, sql_timeout_min=120):
+    """Загрузить весь период во временную таблицу и вернуть агрегаты."""
     last = date.fromisoformat(f'{through}-01')
     if last < REPORT_START:
         raise ValueError('Укажите последний закрытый месяц в формате ГГГГ-ММ начиная с 2024-01')
-    month = TENURE_START
+    if not isinstance(sql_timeout_min, int) or sql_timeout_min < 1:
+        raise ValueError('Укажите таймаут SQL в целых минутах')
     metrics = []
     missing_tenure_months = []
     with connection:
         with connection.cursor() as cursor:
             cursor.execute('set transaction isolation level repeatable read')
-            cursor.execute('set local statement_timeout = 600000')
+            cursor.execute('set local statement_timeout = %s', (sql_timeout_min * 60_000,))
             for table in SOURCES:
                 cursor.execute('select to_regclass(%s)', (f'{SCHEMA}.{table}',))
                 if cursor.fetchone()[0] is None:
                     raise RuntimeError(f'В базе отсутствует {SCHEMA}.{table}')
-            cursor.execute('''
-                create temp table portfolio_monthly (
-                    epk_id bigint, month_start date, student boolean,
-                    self_8788 boolean, self_89 boolean, other_code boolean,
-                    tik_cik boolean, non_tik_cik boolean, portfolio_amt numeric, gph_amt numeric
-                ) on commit drop
-            ''')
-            cursor.execute('''
-                create temp table portfolio_tenure_monthly (
-                    epk_id bigint, month_start date
-                ) on commit drop
-            ''')
+            progress(f'Загрузка во временную таблицу · {TENURE_START:%Y-%m} — {last:%Y-%m} · один запрос к ведомости')
+            stage_started = perf_counter()
+            cursor.execute(STAGE_SQL, {
+                'tenure_start': TENURE_START, 'report_start': REPORT_START, 'period_end': _next_month(last),
+            })
+            progress(f'Временная таблица готова за {(perf_counter() - stage_started) / 60:.1f} мин · проверяю покрытие месяцев')
+            cursor.execute('analyze portfolio_rows')
+            cursor.execute(MONTH_STATS_SQL)
+            stats = {month: (snapshots, people, fot) for month, snapshots, people, fot in cursor.fetchall()}
+            month = TENURE_START
             while month <= last:
-                next_month = _next_month(month)
-                report_month = month >= REPORT_START
-                cursor.execute(MONTH_SQL, {
-                    'month_start': month, 'month_end': next_month, 'report_month': report_month,
-                })
-                snapshots, people, fot = cursor.fetchone()
-                if report_month:
+                snapshots, people, fot = stats.get(month, (0, 0, None))
+                if month >= REPORT_START:
                     if snapshots != 1:
                         raise RuntimeError(f'{month:%Y-%m}. Ожидалась одна отчётная дата, найдено {snapshots}')
                     metrics.append([month.strftime('%Y-%m'), people, str(fot) if fot is not None else None])
                     progress(f'{month:%Y-%m} · {people:,} клиентов')
-                elif snapshots:
+                elif snapshots == 1:
                     progress(f'{month:%Y-%m} · архив для стажа · {people:,} клиентов')
+                elif snapshots > 1:
+                    progress(f'{month:%Y-%m} · архив для стажа · {snapshots} отчётных дат')
                 else:
                     missing_tenure_months.append(month.strftime('%Y-%m'))
                     progress(f'{month:%Y-%m} · в архиве для стажа нет ведомости')
-                cursor.execute('drop table portfolio_rows')
-                month = next_month
-            cursor.execute('analyze portfolio_monthly')
-            cursor.execute('analyze portfolio_tenure_monthly')
-            cursor.execute(YEAR_SQL, {'last_year': last.year, 'last_month': last.month})
+                month = _next_month(month)
+            progress('Расчёт портфеля, стажа и переходов по временной таблице')
+            annual_started = perf_counter()
+            cursor.execute(YEAR_SQL, {'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START})
             data = cursor.fetchone()[0]
+            progress(f'Годовой расчёт завершён за {(perf_counter() - annual_started) / 60:.1f} мин')
     data.update(through=through, monthly=metrics,
                 tenure_history_from=TENURE_START.strftime('%Y-%m'), missing_tenure_months=missing_tenure_months)
     _check_balance(data, last.year)

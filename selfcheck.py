@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from portfolio import MONTH_SQL, YEAR_SQL, SCHEMA, REPORT_START, TENURE_START, _check_balance, _next_month, write_report
+from portfolio import STAGE_SQL, MONTH_STATS_SQL, YEAR_SQL, SCHEMA, REPORT_START, TENURE_START, _check_balance, _next_month, write_report
 
 
 SETUP = r'''
@@ -29,11 +29,6 @@ insert into uzp_dim_education_organization values ('222');
 create temp table uzp_data_epk_consolidation (U&"\0069nn" text, reference_holding_name text);
 create temp table uzp_dim_type_inn_np_nfl (U&"\0069nn" text, group_id int);
 insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('111', 8);
-create temp table portfolio_monthly (
-    epk_id bigint, month_start date, student boolean, self_8788 boolean, self_89 boolean, other_code boolean,
-    tik_cik boolean, non_tik_cik boolean, portfolio_amt numeric, gph_amt numeric
-);
-create temp table portfolio_tenure_monthly (epk_id bigint, month_start date);
 insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
 select dt::date, -1, 3, 1000 from generate_series(date '2022-01-01', date '2026-11-01', interval '1 month') dt;
 insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
@@ -106,6 +101,22 @@ from (values
 cross join lateral unnest(f.months) m;
 insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, enrollment_kind_descr, market_share_flag_name) values
     ('2023-11-01', 120, 1, 3000, null, null), ('2023-12-01', 120, 1, 3000, null, null);
+'''
+
+
+EDGE_AMOUNTS = r'''
+insert into uzp_dim_enrollment_type values (50, false, true), (51, true, false);
+insert into uzp_data_payroll_m (report_dt, epk_id, enrollment_type, amt, sys_gosb_id, U&"\0069nn", enrollment_kind_descr)
+select date '2024-03-01', e.*
+from (values
+    (201, 1, 3000, 1, '111', 'Основные'), (201, 1, -700, 1, '111', 'Основные'),
+    (202, 1, 3000, 1, '111', 'Основные'), (202, 1, -200, 1, '111', 'Основные'),
+    (203, 1, 1400, 1, '111', 'Основные'), (203, 1, 1200, 2, '111', 'Основные'),
+    (204, 1, 1400, 1, '111', 'Основные'), (204, 1, 1200, 1, '112', 'Основные'),
+    (205, 50, 3800, 1, '111', 'Основные'), (206, 51, 3800, 1, '111', 'Основные'),
+    (null, 1, 3100, 1, '111', 'Основные'), (208, 2, 120, 1, '111', 'Основные'),
+    (209, 1, 1200, 1, '111', 'Основные'), (209, 1, 3000, 1, '111', 'Дополнительные')
+) e(epk_id, enrollment_type, amt, gosb, org, kind);
 '''
 
 
@@ -182,17 +193,18 @@ where (activity.year < 2026 or month.number <= 11)
 
 
 def run_sql(psql, extra_payroll='', verify_clients=False):
-    commands = ['begin;', SETUP, extra_payroll]
-    month = TENURE_START
-    while month <= date(2026, 11, 1):
-        next_month = _next_month(month)
-        commands.append(MONTH_SQL.replace(f'{SCHEMA}.', 'pg_temp.')
-                        .replace('%(month_start)s', f"date '{month}'")
-                        .replace('%(month_end)s', f"date '{next_month}'")
-                        .replace('%(report_month)s', 'true' if month >= REPORT_START else 'false'))
-        commands.append('drop table portfolio_rows;')
-        month = next_month
-    commands.append(YEAR_SQL.replace('%(last_year)s', '2026').replace('%(last_month)s', '11'))
+    last_month = date(2026, 11, 1)
+    report_start = f"date '{REPORT_START}'"
+    commands = [
+        'begin;', SETUP, extra_payroll,
+        STAGE_SQL.replace(f'{SCHEMA}.', 'pg_temp.')
+        .replace('%(tenure_start)s', f"date '{TENURE_START}'")
+        .replace('%(report_start)s', report_start)
+        .replace('%(period_end)s', f"date '{_next_month(last_month)}'"),
+        MONTH_STATS_SQL + ';',
+        YEAR_SQL.replace('%(last_year)s', str(last_month.year)).replace('%(last_month)s', str(last_month.month))
+        .replace('%(report_start)s', report_start),
+    ]
     if verify_clients:
         commands.append('''
             select json_agg(json_build_array(epk_id, year, category, quality_mask))
@@ -213,8 +225,10 @@ def main():
     args = parser.parse_args()
     lines = run_sql(args.psql, verify_clients=True)
     archive_months = (REPORT_START.year - TENURE_START.year) * 12
-    assert lines[archive_months].strip() == '1|5|12000', lines[archive_months]
-    assert lines[archive_months + 1].strip() == '1|3|6300', lines[archive_months + 1]
+    assert lines[archive_months].strip() == '2024-01-01|1|5|12000', lines[archive_months]
+    assert lines[archive_months + 1].strip() == '2024-02-01|1|3|6300', lines[archive_months + 1]
+    edge_lines = run_sql(args.psql, EDGE_AMOUNTS)
+    assert edge_lines[archive_months + 2].strip() == '2024-03-01|1|5|15620', edge_lines[archive_months + 2]
     data = json.loads(lines[-2])
     _check_balance(data, 2026)
     expected = {
