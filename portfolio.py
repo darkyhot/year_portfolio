@@ -15,6 +15,8 @@ SOURCES = (
     'uzp_dim_enrollment_type', 'uzp_data_epk_consolidation', 'uzp_dim_type_inn_np_nfl',
 )
 STAGE_SQL = (ROOT / 'portfolio_month.sql').read_text(encoding='utf-8')
+DEMOGRAPHICS_SOURCE = 'yva_etl_epk_campaign_daily_r'
+DEMOGRAPHICS_SQL = (ROOT / 'portfolio_demographics.sql').read_text(encoding='utf-8')
 YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
 MONTH_STATS_SQL = '''
@@ -33,6 +35,12 @@ def _next_month(month):
     return date(month.year + (month.month == 12), month.month % 12 + 1, 1)
 
 
+def _quote_schema(schema, setting):
+    if not isinstance(schema, str) or not schema.strip() or '\0' in schema:
+        raise ValueError(f'Укажите имя схемы в {setting}')
+    return '"' + schema.replace('"', '""') + '"'
+
+
 def _check_balance(data, last_year):
     portfolio = {}
     for year, _, _, _, clients, _, profile in data['cells']:
@@ -49,27 +57,29 @@ def _check_balance(data, last_year):
             raise ValueError(f'Годовой баланс за {year} год не сходится')
 
 
-def calculate(connection, through, progress=print, sql_timeout_min=120, *, schema):
+def calculate(connection, through, progress=print, sql_timeout_min=120, *, schema, demographics_schema):
     """Загрузить весь период во временную таблицу и вернуть агрегаты."""
     last = date.fromisoformat(f'{through}-01')
     if last < REPORT_START:
         raise ValueError('Укажите последний закрытый месяц в формате ГГГГ-ММ начиная с 2024-01')
     if not isinstance(sql_timeout_min, int) or sql_timeout_min < 1:
         raise ValueError('Укажите таймаут SQL в целых минутах')
-    if not isinstance(schema, str) or not schema.strip() or '\0' in schema:
-        raise ValueError('Укажите имя схемы в SCHEMA')
-    quoted_schema = '"' + schema.replace('"', '""') + '"'
+    quoted_schema = _quote_schema(schema, 'SCHEMA')
+    quoted_demographics_schema = _quote_schema(demographics_schema, 'DEMOGRAPHICS_SCHEMA')
+    sources = [f'{quoted_schema}.{table}' for table in SOURCES]
+    sources.append(f'{quoted_demographics_schema}.{DEMOGRAPHICS_SOURCE}')
     stage_sql = STAGE_SQL.format(schema=quoted_schema.replace('%', '%%'))
+    demographics_sql = DEMOGRAPHICS_SQL.format(schema=quoted_demographics_schema)
     metrics = []
     missing_tenure_months = []
     with connection:
         with connection.cursor() as cursor:
             cursor.execute('set transaction isolation level repeatable read')
             cursor.execute('set local statement_timeout = %s', (sql_timeout_min * 60_000,))
-            for table in SOURCES:
-                cursor.execute('select to_regclass(%s)', (f'{quoted_schema}.{table}',))
+            for source in sources:
+                cursor.execute('select to_regclass(%s)', (source,))
                 if cursor.fetchone()[0] is None:
-                    raise RuntimeError(f'В базе отсутствует {quoted_schema}.{table}')
+                    raise RuntimeError(f'В базе отсутствует {source}')
             progress(f'Загрузка во временную таблицу · {TENURE_START:%Y-%m} — {last:%Y-%m} · один запрос к ведомости')
             stage_started = perf_counter()
             cursor.execute(stage_sql, {
@@ -95,7 +105,11 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
                     missing_tenure_months.append(month.strftime('%Y-%m'))
                     progress(f'{month:%Y-%m} · в архиве для стажа нет ведомости')
                 month = _next_month(month)
-            progress('Расчёт портфеля, стажа и переходов по временной таблице')
+            progress('Загрузка гражданства и дат рождения во временную таблицу')
+            demographics_started = perf_counter()
+            cursor.execute(demographics_sql)
+            progress(f'Витрина клиентов загружена за {(perf_counter() - demographics_started) / 60:.1f} мин')
+            progress('Расчёт портфеля, переходов и детализации по временным таблицам')
             annual_started = perf_counter()
             cursor.execute(YEAR_SQL, {'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START})
             data = cursor.fetchone()[0]

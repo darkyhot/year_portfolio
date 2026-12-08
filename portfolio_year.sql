@@ -3,10 +3,13 @@ with totals as (
     select epk_id, extract(year from month_start)::int as year, count(*) as active_months,
         min(extract(month from month_start))::int as first_month,
         max(extract(month from month_start))::int as last_active_month,
-        bool_or(student) as student, bool_or(self_8788) as self_8788,
+        (array_agg(payment_org order by report_dt desc))[1] as payment_org,
+        bool_or(university) and count(*) filter (where non_university) < 8 as is_university,
+        bool_or(tik_cik) and count(*) filter (where non_tik_cik) < 8 as is_tik_cik,
+        bool_or(self_8788) as self_8788,
         bool_or(self_89) as self_89, bool_or(other_code) as other_code,
-        bool_or(tik_cik) as tik_cik,
-        count(*) filter (where non_tik_cik) as non_tik_months,
+        bool_or(self_outside_university) as self_outside_university,
+        bool_or(other_outside_university) as other_outside_university,
         sum(portfolio_amt) as portfolio_amt, sum(gph_amt) as gph_amt
     from portfolio_rows
     where epk_id is not null and month_start >= %(report_start)s
@@ -43,10 +46,10 @@ with totals as (
     join tenure q on q.epk_id = t.epk_id and q.year = t.year
 ), groups as (
     select h.*, case
-        when tik_cik and non_tik_months < 8 and student then 'student_tik_cik'
-        when tik_cik and non_tik_months < 8 then 'tik_cik'
-        when not other_code and student and (self_8788 or self_89) then 'mixed_special'
-        when not other_code and student then 'student'
+        when is_university and is_tik_cik then 'university_tik_cik'
+        when is_tik_cik then 'tik_cik'
+        when is_university and self_outside_university and not other_outside_university then 'university_self_employed'
+        when is_university then 'university'
         when not other_code and self_8788 then 'self_8788'
         when not other_code and self_89 then 'self_89'
         when h.active_months >= 8 then 'stable'
@@ -71,21 +74,96 @@ with totals as (
     from history h
     left join rolling r on r.epk_id = h.epk_id and h.year = %(last_year)s
 )
-select g.epk_id, g.year, g.category, g.first_year, g.quality_mask,
+select g.epk_id, g.year, g.category, g.first_year, g.quality_mask, g.payment_org, g.period_end_month,
+    case
+        when g.portfolio_amt < 2500 * g.active_months then '0'
+        when g.portfolio_amt < 10000 * g.active_months then '2500'
+        when g.portfolio_amt < 50000 * g.active_months then '10000'
+        when g.portfolio_amt < 75000 * g.active_months then '50000'
+        when g.portfolio_amt < 150000 * g.active_months then '75000'
+        when g.portfolio_amt < 500000 * g.active_months then '150000'
+        when g.portfolio_amt < 1000000 * g.active_months then '500000'
+        else '1000000'
+    end as payment_band,
     first_value(g.category) over w as first_category,
-    max(case when g.year = 2025 then g.category end) over (partition by g.epk_id) as category_2025
+    case when g.year >= 2025 then
+        max(case when g.year = 2025 then g.category end) over (partition by g.epk_id)
+    end as category_2025
 from groups g
 window w as (partition by g.epk_id order by g.year);
 
-with profile_counts as (
-    select year, category, first_year, first_category,
-        case when year >= 2025 then category_2025 end as category_2025, quality_mask, count(*) as people
+analyze portfolio_annual;
+
+with employer_profiles as (
+    select year, category, first_year, first_category, category_2025, quality_mask, payment_org, count(*) as people
     from portfolio_annual
-    group by year, category, first_year, first_category, case when year >= 2025 then category_2025 end, quality_mask
+    group by year, category, first_year, first_category, category_2025, quality_mask, payment_org
+), profile_counts as (
+    select year, category, first_year, first_category, category_2025, quality_mask, sum(people)::bigint as people
+    from employer_profiles
+    group by year, category, first_year, first_category, category_2025, quality_mask
 ), cells as (
     select year, category, first_year, first_category, category_2025,
         sum(people)::bigint as people, json_agg(json_build_array(quality_mask, people) order by quality_mask) as profile
     from profile_counts
+    group by year, category, first_year, first_category, category_2025
+), employers_by_filter as (
+    select year, category, first_year, first_category, category_2025, payment_org, filter.mask,
+        sum(people)::bigint as people
+    from employer_profiles
+    join generate_series(0, 15) as filter(mask) on (quality_mask & filter.mask) = filter.mask
+    group by year, category, first_year, first_category, category_2025, payment_org, filter.mask
+), structure_counts as (
+    select year, category, first_year, first_category, category_2025, mask, segment_name, industry_name,
+        sum(people)::bigint as people, count(payment_org) as companies
+    from employers_by_filter
+    left join portfolio_orgs on org = payment_org
+    group by year, category, first_year, first_category, category_2025, mask, segment_name, industry_name
+), company_structure as (
+    select year, category, first_year, first_category, category_2025, mask,
+        json_agg(json_build_array(segment_name, industry_name, people, companies)
+            order by segment_name, industry_name) as structure
+    from structure_counts
+    group by year, category, first_year, first_category, category_2025, mask
+), latest_demographics as (
+    select epk_id, citizenship, birth_date
+    from (
+        select d.*, row_number() over (
+            partition by d.epk_id
+            order by d.actual_from desc, (d.birth_date is not null and d.citizenship is not null) desc,
+                d.birth_date nulls last, d.citizenship nulls last
+        ) as position
+        from portfolio_demographics d
+        join (select epk_id from portfolio_annual group by epk_id) clients on clients.epk_id = d.epk_id
+    ) ranked
+    where position = 1
+), client_attributes as (
+    select a.year, a.category, a.first_year, a.first_category, a.category_2025, a.quality_mask,
+        d.citizenship, a.payment_band,
+        extract(year from age(
+            make_date(a.year, a.period_end_month, 1) + interval '1 month' - interval '1 day', d.birth_date
+        ))::int as age_years
+    from portfolio_annual a
+    left join latest_demographics d on d.epk_id = a.epk_id
+), attribute_counts as (
+    select year, category, first_year, first_category, category_2025, quality_mask, attribute, value, count(*) as people
+    from client_attributes
+    cross join lateral (values
+        ('citizenship', citizenship),
+        ('payment', payment_band),
+        ('age', case
+            when age_years between 15 and 19 then '15'
+            when age_years = 90 then '80'
+            when age_years between 20 and 89 then (age_years / 10 * 10)::text
+        end)
+    ) attributes(attribute, value)
+    where attribute = 'citizenship' or value is not null
+    group by year, category, first_year, first_category, category_2025, quality_mask, attribute, value
+), client_structure as (
+    select year, category, first_year, first_category, category_2025,
+        json_agg(json_build_array(quality_mask, attribute, value, people)
+            order by quality_mask, attribute, value) as structure
+    from attribute_counts
     group by year, category, first_year, first_category, category_2025
 ), changes as (
     select a.year + 1 as year, a.category as from_category, b.category as to_category, count(*) as people
@@ -104,5 +182,9 @@ select json_build_object(
     'cells', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, people, category_2025, profile)
         order by year, category, first_year, first_category, category_2025) from cells), '[]'::json),
     'changes', coalesce((select json_agg(json_build_array(year, from_category, to_category, people)
-        order by year, from_category, to_category) from changes), '[]'::json)
+        order by year, from_category, to_category) from changes), '[]'::json),
+    'company_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, mask, structure)
+        order by year, category, first_year, first_category, category_2025, mask) from company_structure), '[]'::json),
+    'client_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, structure)
+        order by year, category, first_year, first_category, category_2025) from client_structure), '[]'::json)
 );

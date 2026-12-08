@@ -8,11 +8,16 @@ import tempfile
 from pathlib import Path
 
 from portfolio import (
-    STAGE_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START, _check_balance, _next_month, write_report,
+    STAGE_SQL, DEMOGRAPHICS_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START,
+    _check_balance, _next_month, write_report,
 )
 
 
 SETUP = r'''
+create temp table yva_etl_epk_campaign_daily_r (
+    epk_id bigint, cmpn_ctzshp_cntry_name text, birth_dt timestamp,
+    row_actual_from timestamp, row_actual_to date
+);
 create temp table mis_data_payroll_m (
     report_dt date, epk_id bigint, enrollment_type int, amt numeric,
     agrmnt_num text default 'Договор', enrollment_kind_descr text default 'Основные',
@@ -27,14 +32,21 @@ insert into uzp_dim_enrollment_type values
     (1, true, true), (2, true, true), (3, false, false),
     (49, true, true), (87, true, true), (88, true, true), (89, true, true);
 create temp table uzp_dim_education_organization (U&"\0069nn" text);
-insert into uzp_dim_education_organization values ('222');
-create temp table uzp_data_epk_consolidation (U&"\0069nn" text, reference_holding_name text);
+insert into uzp_dim_education_organization values ('222'), ('222');
+create temp table uzp_data_epk_consolidation (
+    U&"\0069nn" text, reference_holding_name text, segment_name text, industry_name text
+);
+insert into uzp_data_epk_consolidation values
+    ('111', null, 'Малый бизнес', 'Торговля'),
+    ('111', null, ' ', 'Торговля'),
+    ('222', null, 'Государственный сектор', 'Образование'),
+    ('333', null, 'Государственный сектор', 'Государственное управление');
 create temp table uzp_dim_type_inn_np_nfl (U&"\0069nn" text, group_id int);
-insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('111', 8);
+insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('111', 5), ('111', 8);
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
 select dt::date, -1, 3, 1000 from generate_series(date '2022-01-01', date '2026-11-01', interval '1 month') dt;
-insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
-select dt::date, f.id, f.code, f.amount
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select dt::date, f.id, f.code, f.amount, case when f.id in (102, 104) and f.code = 2 then '222' else '111' end
 from (values
     (101, 1, date '2024-01-01', date '2024-08-01', 3000),
     (101, 1, date '2025-01-01', date '2025-01-01', 3000),
@@ -66,11 +78,11 @@ from (values
     (114, 2026, 1, 3000, '333', array[9]),
     (115, 2026, 1, 3000, '111', array[1,2,3,4,5,6,7]),
     (115, 2026, 1, 3000, '333', array[8]),
-    (116, 2026, 2, 200, '111', array[1,2]),
+    (116, 2026, 2, 200, '222', array[1,2]),
     (116, 2026, 1, 3000, '333', array[1,2]),
     (117, 2026, 2, 200, '111', array[1,2,3,4,5,6,7,8,9,11]),
-    (118, 2026, 2, 200, '111', array[1,2,3,4,5,6,7,8,11]),
-    (119, 2026, 2, 200, '111', array[1,2,3,4,6,7,8,10,11]),
+    (118, 2026, 2, 200, '222', array[1,2,3,4,5,6,7,8,11]),
+    (119, 2026, 2, 200, '222', array[1,2,3,4,6,7,8,10,11]),
     (120, 2022, 1, 3000, '111', array[5,6,7,8,9,10,11,12]),
     (120, 2023, 1, 3000, '111', array[5,6,7,8,9,10]),
     (120, 2024, 1, 3000, '111', array[5,6,7,8,9,10,11,12]),
@@ -82,8 +94,8 @@ from (values
     (122, 2026, 1, 3000, '111', array[11]),
     (123, 2026, 1, 3000, '111', array[8,9,11]),
     (124, 2026, 1, 3000, '111', array[9,10]),
-    (125, 2025, 2, 200, '111', array[12]),
-    (125, 2026, 2, 200, '111', array[5,6,7,8,9,10,11]),
+    (125, 2025, 2, 200, '222', array[12]),
+    (125, 2026, 2, 200, '222', array[5,6,7,8,9,10,11]),
     (126, 2025, 1, 3000, '111', array[12]),
     (126, 2026, 1, 3000, '111', array[1,2,3,4,5,6,7]),
     (127, 2023, 1, 3000, '111', array[1,2,3,4,5,6,7,8]),
@@ -98,7 +110,15 @@ from (values
     (134, 2024, 1, 3000, '111', array[9]),
     (134, 2025, 1, 3000, '111', array[5,11,12]),
     (135, 2024, 1, 3000, '111', array[9,10,12]),
-    (136, 2025, 1, 3000, '111', array[11])
+    (136, 2025, 1, 3000, '111', array[11]),
+    (137, 2026, 1, 200, '222', array[7,8]),
+    (137, 2026, 1, 3000, '111', array[1,2,3,4,5,6,7]),
+    (138, 2026, 1, 3000, '222', array[7,8]),
+    (138, 2026, 1, 3000, '111', array[1,2,3,4,5,6,7,8]),
+    (139, 2026, 1, 3000, '222', array[2,3]),
+    (139, 2026, 49, 3000, '111', array[2,3]),
+    (139, 2026, 87, 3000, '111', array[2,3]),
+    (140, 2026, 2, 200, '111', array[3,4])
 ) f(id, year, code, amt, org, months)
 cross join lateral unnest(f.months) m;
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, enrollment_kind_descr, market_share_flag_name) values
@@ -122,18 +142,89 @@ from (values
 '''
 
 
+EDGE_COMPANIES = r'''
+insert into uzp_data_epk_consolidation values
+    ('444', null, 'Микробизнес', 'Торговля'),
+    ('555', null, 'Средний бизнес', 'Производство'),
+    ('555', null, '', 'Производство'),
+    ('666', null, 'Крупный бизнес', 'Услуги');
+insert into mis_data_payroll_m
+    (report_dt, epk_id, enrollment_type, amt, inn, sys_tb_id, sys_gosb_id, agrmnt_num)
+values
+    ('2026-03-01', 301, 1, 30000, '444', 41, 10, 'Договор'),
+    ('2026-10-01', 301, 1, 3300, '555', 41, 10, 'Договор'),
+    ('2026-10-01', 301, 1, 3200, '555', 41, 11, 'Договор'),
+    ('2026-10-01', 301, 1, 6200, '666', 41, 10, 'Договор'),
+    ('2026-09-01', 302, 49, 3100, '555', 41, 10, 'Договор'),
+    ('2026-02-01', 303, 1, 4500, '444', 41, 10, 'Договор'),
+    ('2026-10-01', 303, 1, 4500, '0', 41, 10, 'Единичное платежное поручение'),
+    ('2026-08-01', 304, 1, 4500, '777', 41, 10, 'Договор'),
+    ('2026-09-01', 305, 1, 4500, '555', 41, 10, 'Договор'),
+    ('2026-09-01', 305, 1, 4500, '666', 41, 10, 'Договор');
+'''
+
+
+EDGE_DEMOGRAPHICS = r'''
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
+select date '2026-03-01', epk_id, case when epk_id = 402 then 49 else 1 end, 4500
+from generate_series(401, 409) epk_id;
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
+values ('2024-03-01', 420, 1, 4500), ('2026-03-01', 420, 1, 4500);
+
+insert into yva_etl_epk_campaign_daily_r values
+    (401, 'Старая запись', '1970-01-01', '2022-01-01', '9999-12-31'),
+    (401, ' Россия ', '2011-11-30', '2023-01-01', '9999-12-31'),
+    (401, ' Россия ', '2011-11-30', '2023-01-01', '9999-12-31'),
+    (401, 'Будущая запись', '1970-01-01', current_date + 1, '9999-12-31'),
+    (401, 'Закрытая запись', '1970-01-01', '2024-01-01', '2024-12-31'),
+    (402, 'Казахстан', '2006-11-30', '2023-01-01', '9999-12-31'),
+    (403, 'Россия', '2006-12-01', '2023-01-01', '9999-12-31'),
+    (404, ' ', '1936-11-30', '2023-01-01', '9999-12-31'),
+    (405, 'Россия', '2011-12-01', '2023-01-01', '9999-12-31'),
+    (406, 'Россия', '1935-11-30', '2023-01-01', '9999-12-31'),
+    (407, 'Россия', null, '2023-01-01', '9999-12-31'),
+    (409, 'Россия', '1996-11-30', '2023-01-01', '9999-12-31'),
+    (420, 'Беларусь', '2004-12-31', '2023-01-01', '9999-12-31');
+'''
+
+
+EDGE_PAYMENT_BANDS = r'''
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
+select date '2026-03-01', 600 + step * 2 + side,
+    case when step = 0 then 2 else 1 end,
+    threshold - case when side = 0 then 0.01 else 0 end
+from (values (0, 2500), (1, 10000), (2, 50000), (3, 75000),
+             (4, 150000), (5, 500000), (6, 1000000)) bands(step, threshold)
+cross join (values (0), (1)) edges(side);
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+values ('2026-03-01', 630, 1, 6500, '111'), ('2026-03-01', 630, 1, 3500, '222'),
+       ('2026-08-01', 630, 1, 10000, '111'), ('2026-08-01', 630, 3, 1000000, '111');
+'''
+
+
 DEMO_PAYROLL = r'''
+insert into uzp_data_epk_consolidation
+select (1000 + n)::text, null,
+    (array['Микробизнес','Малый бизнес','Средний бизнес','Крупный бизнес','Государственный сектор'])[1 + n % 5],
+    (array['Торговля','Образование','IT и телеком','Производство','Транспорт','Строительство','Услуги',null])[1 + (n / 3) % 8]
+from generate_series(1, 320) n;
+insert into uzp_dim_education_organization
+select (1000 + n)::text from generate_series(1, 40) n;
+update uzp_data_epk_consolidation
+set segment_name = 'Государственный сектор', industry_name = 'Образование'
+where inn::bigint between 1001 and 1040;
+
 with paths(path_id, clients, year_2024, year_2025, year_2026) as (values
     (1, 2720, 'regular', 'regular', 'regular'),
     (2,  340, 'regular', 'rare', 'regular'),
     (3,  270, 'regular', 'sporadic', 'borderline'),
     (4,  660, 'regular', null, null),
     (5,  190, 'sporadic', null, 'regular'),
-    (6,  510, 'student', 'student', 'student'),
-    (7,  270, 'student', 'student', 'regular'),
+    (6,  510, 'university', 'university', 'university'),
+    (7,  270, 'university', 'university', 'regular'),
     (8,  280, 'self_8788', 'self_8788', 'self_8788'),
     (9,  200, 'self_89', 'self_89', 'self_8788'),
-    (10,  70, 'student', 'mixed', 'mixed'),
+    (10,  70, 'university', 'university_self_employed', 'university_self_employed'),
     (11, 350, 'rare', 'rare', 'rare'),
     (12, 340, 'sporadic', 'sporadic', 'sporadic'),
     (13, 420, 'year_end', 'year_end', 'borderline'),
@@ -147,14 +238,14 @@ with paths(path_id, clients, year_2024, year_2025, year_2026) as (values
     (21, 350, null, null, 'regular'),
     (22, 450, null, null, 'new_midyear'),
     (23, 300, null, null, 'new_nov'),
-    (24, 230, null, null, 'student'),
+    (24, 230, null, null, 'university'),
     (25, 210, null, null, 'self_89'),
     (26, 800, 'regular', 'regular', null),
     (27, 250, null, 'regular', null),
     (28, 200, null, 'new_nov', null),
     (29, 500, null, 'new_midyear', null),
     (30, 190, 'tik_cik', 'tik_cik', 'gph'),
-    (31, 170, null, 'student_tik_cik', 'student_tik_cik'),
+    (31, 170, null, 'university_tik_cik', 'university_tik_cik'),
     (32, 260, 'gph', 'gph', 'gph'),
     (33, 180, 'regular', 'gph', 'gph'),
     (34,  95, null, null, 'tik_cik')
@@ -167,18 +258,28 @@ with paths(path_id, clients, year_2024, year_2025, year_2026) as (values
     ('new_midyear', array[8,9,10,11,12], array[1]),
     ('new_nov', array[11,12], array[1]),
     ('new_dec', array[12], array[1]),
-    ('student', array[1,2,3,4,5,9,10,11,12], array[2]),
+    ('university', array[1,2,3,4,5,9,10,11,12], array[2]),
     ('self_8788', array[2,5,8,11], array[87]),
     ('self_89', array[1,4,7,10], array[89]),
-    ('mixed', array[3,6,9,11], array[2,89]),
+    ('university_self_employed', array[3,6,9,11], array[2,89]),
     ('tik_cik', array[1,3,5,8,10,11], array[1]),
-    ('student_tik_cik', array[3,4,6,9,10,11], array[1,2]),
+    ('university_tik_cik', array[3,4,6,9,10,11], array[1,2]),
     ('gph', array[1,2,3,4,5,6,7,8,9,10,11,12], array[49])
 )
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, U&"\0069nn")
 select make_date(activity.year, month.number, 1), p.path_id * 100000 + client.number,
-    code.number, case when code.number = 2 then 200 else 3100 end,
-    case when activity.name in ('tik_cik', 'student_tik_cik') and code.number = 1 then '333' else '111' end
+    case when code.number = 2 and client.number % 4 = 0 then 1 else code.number end,
+    case when code.number = 2 and client.number % 4 <> 0 then 1000 + (client.number * 73) % 1499
+         when client.number % 100 < 8 then 8200
+         when client.number % 100 < 39 then 38000
+         when client.number % 100 < 62 then 63000
+         when client.number % 100 < 88 then 102000
+         when client.number % 100 < 96 then 253000
+         when client.number % 100 < 99 then 560000
+         else 1200000 end,
+    case when activity.name in ('tik_cik', 'university_tik_cik') and code.number = 1 then '333'
+        when code.number = 2 then (1001 + ((p.path_id * 37 + client.number / 12) % 40))::text
+        else (1041 + ((p.path_id * 37 + client.number / 12 + activity.year * 53) % 280))::text end
 from paths p
 cross join lateral (values
     (2022, case when p.path_id in (1, 2, 4, 6, 8, 30, 32, 33) then p.year_2024 end),
@@ -191,11 +292,24 @@ cross join lateral unnest(k.months) month(number)
 cross join lateral unnest(k.codes) code(number)
 where (activity.year < 2026 or month.number <= 11)
   and (activity.year >= 2024 or client.number <= p.clients * (activity.year - 2020) / 4);
+
+insert into yva_etl_epk_campaign_daily_r
+select epk_id,
+    case when epk_id % 100 < 78 then 'Россия'
+         when epk_id % 100 > 94 then null
+         else (array['Узбекистан','Таджикистан','Казахстан','Кыргызстан','Беларусь','Армения',
+                     'Азербайджан','Китай','Индия','Сербия','Вьетнам'])[1 + (epk_id / 10) % 11] end,
+    case when epk_id % 22 <> 0 then
+        make_date((1950 + ((epk_id * 37) % 59 + (epk_id * 13) % 51) / 2)::int,
+            (1 + epk_id % 12)::int, (1 + epk_id % 28)::int)
+    end,
+    date '2023-01-01', date '9999-12-31'
+from (select epk_id from mis_data_payroll_m where epk_id > 0 group by epk_id) clients
+where epk_id % 37 <> 0;
 '''
 
 
-def run_sql(psql, extra_payroll='', verify_clients=False):
-    last_month = date(2026, 11, 1)
+def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(2026, 11, 1)):
     report_start = f"date '{REPORT_START}'"
     commands = [
         'begin;', SETUP, extra_payroll,
@@ -204,13 +318,15 @@ def run_sql(psql, extra_payroll='', verify_clients=False):
         .replace('%(report_start)s', report_start)
         .replace('%(period_end)s', f"date '{_next_month(last_month)}'"),
         MONTH_STATS_SQL + ';',
+        DEMOGRAPHICS_SQL.format(schema='"pg_temp"'),
         YEAR_SQL.replace('%(last_year)s', str(last_month.year)).replace('%(last_month)s', str(last_month.month))
         .replace('%(report_start)s', report_start),
     ]
     if verify_clients:
         commands.append('''
-            select json_agg(json_build_array(epk_id, year, category, quality_mask))
-            from portfolio_annual where epk_id = 109 or epk_id between 113 and 136
+            select json_agg(json_build_array(epk_id, year, category, quality_mask, payment_band))
+            from portfolio_annual
+            where epk_id = 109 or epk_id between 113 and 140 or epk_id between 600 and 630
         ;''')
     commands.append('rollback;')
     result = subprocess.run([*psql, '-qXAt', '-v', 'ON_ERROR_STOP=1'], input='\n'.join(commands),
@@ -218,6 +334,42 @@ def run_sql(psql, extra_payroll='', verify_clients=False):
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
     return result.stdout.splitlines()
+
+
+def check_company_structure(data):
+    actual = {}
+    for year, category, first_year, first_category, category_2025, selected, structure in data['company_structure']:
+        key = (year, category, first_year, first_category, category_2025, selected)
+        assert key not in actual
+        assert all(0 <= companies <= people for _, _, people, companies in structure)
+        actual[key] = sum(people for _, _, people, _ in structure)
+    expected = {}
+    for year, category, first_year, first_category, _, category_2025, profile in data['cells']:
+        for selected in range(16):
+            people = sum(count for mask, count in profile if mask & selected == selected)
+            if people:
+                expected[year, category, first_year, first_category, category_2025, selected] = people
+    assert actual == expected
+
+
+def check_client_structure(data):
+    expected = {
+        (year, category, first_year, first_category, category_2025, mask): people
+        for year, category, first_year, first_category, _, category_2025, profile in data['cells']
+        for mask, people in profile
+    }
+    counts = {'age': {}, 'citizenship': {}, 'payment': {}}
+    for year, category, first_year, first_category, category_2025, rows in data['client_structure']:
+        for mask, attribute, value, people in rows:
+            if attribute == 'age':
+                assert value in {'15', '20', '30', '40', '50', '60', '70', '80'}
+            if attribute == 'payment':
+                assert value in {'0', '2500', '10000', '50000', '75000', '150000', '500000', '1000000'}
+            key = year, category, first_year, first_category, category_2025, mask
+            counts[attribute][key] = counts[attribute].get(key, 0) + people
+    assert counts['citizenship'] == expected
+    assert counts['payment'] == expected
+    assert all(0 < people <= expected[key] for key, people in counts['age'].items())
 
 
 def main():
@@ -233,14 +385,59 @@ def main():
     assert edge_lines[archive_months + 2].strip() == '2024-03-01|1|5|15620', edge_lines[archive_months + 2]
     data = json.loads(lines[-2])
     _check_balance(data, 2026)
+    check_company_structure(data)
+    check_client_structure(data)
+    company_cases = json.loads(run_sql(args.psql, EDGE_COMPANIES)[-1])
+    check_company_structure(company_cases)
+    rare_structure = {
+        (selected, segment, industry): (people, companies)
+        for year, category, first_year, _, _, selected, structure in company_cases['company_structure']
+        if (year, category, first_year) == (2026, 'rare', 2026)
+        for segment, industry, people, companies in structure
+    }
+    assert rare_structure[0, 'Средний бизнес', 'Производство'] == (3, 1)
+    assert rare_structure[1, 'Средний бизнес', 'Производство'] == (1, 1)
+    assert rare_structure[0, None, None] == (2, 1)
+    assert (0, 'Крупный бизнес', 'Услуги') not in rare_structure
+    assert (0, 'Микробизнес', 'Торговля') not in rare_structure
+    demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
+    check_client_structure(demographic_cases)
+    rare_demographics = {
+        (mask, attribute, value): people
+        for year, category, first_year, _, _, rows in demographic_cases['client_structure']
+        if (year, category, first_year) == (2026, 'rare', 2026)
+        for mask, attribute, value, people in rows
+    }
+    assert {key: count for key, count in rare_demographics.items() if key[1] == 'age'} == {
+        (0, 'age', '15'): 2, (1, 'age', '20'): 1, (0, 'age', '30'): 1, (0, 'age', '80'): 1,
+    }
+    assert {key: count for key, count in rare_demographics.items() if key[1] == 'citizenship' and key[2]} == {
+        (0, 'citizenship', 'Россия'): 6, (1, 'citizenship', 'Казахстан'): 1,
+    }
+    assert any((0, 'age', '20', 1) in map(tuple, rows)
+               for year, category, first_year, _, _, rows in demographic_cases['client_structure']
+               if (year, category, first_year) == (2024, 'rare', 2024))
+    october = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS, last_month=date(2026, 10, 1))[-1])
+    october_rare = next(rows for year, category, first_year, _, _, rows in october['client_structure']
+                        if (year, category, first_year) == (2026, 'rare', 2026))
+    assert [1, 'age', '15', 1] in october_rare
+    assert [1, 'age', '20', 1] not in october_rare
+    payment_results = run_sql(args.psql, EDGE_PAYMENT_BANDS, verify_clients=True)
+    check_client_structure(json.loads(payment_results[-2]))
+    payment_bands = {epk: band for epk, _, _, _, band in json.loads(payment_results[-1]) if epk >= 600}
+    expected_bands = ['0', '2500', '10000', '50000', '75000', '150000', '500000', '1000000']
+    assert [payment_bands[epk] for epk in range(600, 614)] == [
+        band for index in range(len(expected_bands) - 1) for band in expected_bands[index:index + 2]
+    ]
+    assert payment_bands[630] == '10000'
     expected = {
         (2024, 'self_8788', 2024, 'self_8788'),
-        (2024, 'mixed_special', 2024, 'mixed_special'),
+        (2024, 'university_self_employed', 2024, 'university_self_employed'),
         (2024, 'new_active_long', 2024, 'new_active_long'),
         (2025, 'rare', 2024, 'stable'),
         (2025, 'new_active_short', 2025, 'new_active_short'),
         (2025, 'other', 2025, 'other'),
-        (2026, 'stable', 2024, 'student'),
+        (2026, 'stable', 2024, 'university'),
         (2026, 'stable', 2024, 'stable'),
         (2026, 'undetermined', 2026, 'undetermined'),
     }
@@ -248,21 +445,23 @@ def main():
     transitions = {tuple(row[:6]) for row in data['cells']}
     assert (2025, 'rare', 2024, 'stable', 1, 'rare') in transitions
     assert (2026, 'stable', 2024, 'stable', 1, 'rare') in transitions
-    assert (2026, 'stable', 2024, 'student', 1, None) in transitions
+    assert (2026, 'stable', 2024, 'university', 1, None) in transitions
     expectations = {
         (113, 2026, 'tik_cik', 8), (114, 2026, 'stable', 8), (115, 2026, 'tik_cik', 8),
-        (116, 2026, 'student_tik_cik', 0), (117, 2026, 'student', 8),
-        (118, 2026, 'student', 0), (119, 2026, 'student', 0),
+        (116, 2026, 'university_tik_cik', 0), (117, 2026, 'stable', 8),
+        (118, 2026, 'university', 0), (119, 2026, 'university', 0),
         (120, 2024, 'stable', 14), (120, 2025, 'stable', 6), (120, 2026, 'rare', 7),
         (121, 2026, 'new_active_short', 0), (122, 2026, 'new_active_short', 1),
-        (123, 2026, 'new_active_long', 0), (124, 2026, 'rare', 0), (125, 2026, 'student', 0),
+        (123, 2026, 'new_active_long', 0), (124, 2026, 'rare', 0), (125, 2026, 'university', 0),
         (126, 2026, 'undetermined', 8),
         (127, 2024, 'new_active_short', 2), (128, 2024, 'new_active_short', 0),
         (109, 2024, 'other', 0), (130, 2026, 'rare', 0), (131, 2026, 'new_active_short', 0),
         (132, 2026, 'new_active_long', 0), (133, 2026, 'other', 0), (134, 2025, 'other', 0),
         (135, 2024, 'new_active_long', 0), (136, 2025, 'rare', 0),
+        (137, 2026, 'university', 8), (138, 2026, 'stable', 8),
+        (139, 2026, 'university', 0), (140, 2026, 'rare', 0),
     }
-    clients = {tuple(row) for row in json.loads(lines[-1])}
+    clients = {tuple(row[:4]) for row in json.loads(lines[-1])}
     assert expectations <= clients, expectations - clients
     assert all(year >= REPORT_START.year and client != 129 for client, year, _, _ in clients)
     assert all(year >= REPORT_START.year and first_year >= REPORT_START.year
@@ -270,11 +469,13 @@ def main():
     with tempfile.TemporaryDirectory() as output:
         report = write_report(dict(data, through='2026-11'), Path(output) / 'portfolio.html')
         assert '"changes":' in report.read_text(encoding='utf-8')
-    print('Проверены ФОТ, группы портфеля, ТИК/ЦИК, признаки качества, годовой баланс и отчёт.')
+    print('Проверены ФОТ, группы, баланс, структура клиентов и границы средних выплат.')
     if args.report:
         lines = run_sql(args.psql, DEMO_PAYROLL)
         demo = json.loads(lines[-1])
         _check_balance(demo, 2026)
+        check_company_structure(demo)
+        check_client_structure(demo)
         print(write_report(dict(demo, through='2026-11', synthetic=True,
                                 tenure_history_from=TENURE_START.strftime('%Y-%m'), missing_tenure_months=[]), args.report))
 

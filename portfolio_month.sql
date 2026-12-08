@@ -1,15 +1,31 @@
 -- Один проход по ведомостям за весь период. Во временной таблице остаются
 -- агрегаты по клиенту и отчётной дате, включая ФОТ без идентификатора клиента.
+create temp table portfolio_orgs on commit drop as
+select U&"\0069nn"::bigint as org,
+    min(nullif(btrim(segment_name), '')) as segment_name,
+    min(nullif(btrim(industry_name), '')) as industry_name,
+    bool_or(reference_holding_name = 'МИНОБОРОНЫ') as military
+from {schema}.uzp_data_epk_consolidation
+where U&"\0069nn" is not null
+group by U&"\0069nn"::bigint;
+
+analyze portfolio_orgs;
+
 create temp table portfolio_rows on commit drop as
-with exceptions as (
-    select U&"\0069nn"::bigint as org from {schema}.uzp_dim_education_organization
-    union
-    select U&"\0069nn"::bigint from {schema}.uzp_data_epk_consolidation
-    where reference_holding_name = 'МИНОБОРОНЫ'
-), tik_cik_orgs as (
-    select distinct U&"\0069nn"::bigint as org
-    from {schema}.uzp_dim_type_inn_np_nfl
-    where group_id = 7
+with org_flags as (
+    select org, bool_or(university) as university, bool_or(tik_cik) as tik_cik,
+        bool_or(exempt) as exempt
+    from (
+        select U&"\0069nn"::bigint as org, true as university, false as tik_cik, true as exempt
+        from {schema}.uzp_dim_education_organization
+        union all
+        select org, false, false, true from portfolio_orgs where military
+        union all
+        select U&"\0069nn"::bigint, false, true, false
+        from {schema}.uzp_dim_type_inn_np_nfl
+        where group_id = 7
+    ) sources
+    group by org
 ), org_totals as (
     select epk_id, report_dt, gosb, org,
         sum(amt) filter (where relevant and is_portfolio_enrollment) as portfolio_net,
@@ -49,32 +65,56 @@ with exceptions as (
     group by epk_id, report_dt, gosb, org
 ), org_eligibility as (
     select q.*, q.report_dt >= %(report_start)s as report_period,
-        coalesce(q.portfolio_net > 2500, false) or e.org is not null as take_portfolio,
-        coalesce(q.fot_net > 2500, false) or e.org is not null as take_fot,
-        t.org is not null as tik_cik
+        coalesce(q.portfolio_net > 2500, false) or coalesce(s.exempt, false) as take_portfolio,
+        coalesce(q.fot_net > 2500, false) or coalesce(s.exempt, false) as take_fot,
+        coalesce(s.university, false) as university,
+        coalesce(s.tik_cik, false) as tik_cik
     from org_totals q
-    left join exceptions e on e.org = q.org::bigint
-    left join tik_cik_orgs t on q.report_dt >= %(report_start)s and t.org = q.org::bigint
+    left join org_flags s on s.org = q.org::bigint
 ), qualified as (
-    select epk_id, report_dt, report_period, tik_cik, stipend_amt is not null as student,
+    select epk_id, report_dt, report_period, org::bigint as org, university, tik_cik,
         take_portfolio and self_8788 as self_8788, take_portfolio and self_89 as self_89,
-        take_portfolio and other_code as other_code,
+        stipend_amt is not null or (take_portfolio and other_code) as other_code,
         coalesce(stipend_amt, 0) + case when take_portfolio then coalesce(other_portfolio_amt, 0) else 0 end as portfolio_amt,
         case when report_period and take_portfolio then gph_amt end as gph_amt,
         case when report_period then nullif(coalesce(stipend_amt, 0)
             + case when take_fot then coalesce(other_fot_amt, 0) else 0 end, 0) end as fot_amt
     from org_eligibility
+), prepared as (
+    select case when portfolio_amt > 0 then epk_id end as epk_id,
+        case when report_period and portfolio_amt > 0 and epk_id is not null and org > 0 then org end as org,
+        report_dt, report_period, university, tik_cik, self_8788, self_89, other_code, portfolio_amt, gph_amt, fot_amt
+    from qualified
+), by_org as (
+    select epk_id, report_dt, org,
+        bool_or(university and portfolio_amt > 0) as university,
+        bool_or(report_period and not university and portfolio_amt > 0) as non_university,
+        bool_or(self_8788 and report_period) as self_8788,
+        bool_or(self_89 and report_period) as self_89,
+        bool_or(other_code and report_period) as other_code,
+        bool_or(report_period and not university and (self_8788 or self_89)) as self_outside_university,
+        bool_or(report_period and not university and other_code) as other_outside_university,
+        bool_or(tik_cik and portfolio_amt > 0) as tik_cik,
+        bool_or(report_period and not tik_cik and portfolio_amt > 0) as non_tik_cik,
+        sum(portfolio_amt) filter (where report_period) as portfolio_amt,
+        sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt
+    from prepared
+    group by epk_id, report_dt, org
 )
-select case when portfolio_amt > 0 then epk_id end as epk_id, report_dt,
+select epk_id, report_dt,
     date_trunc('month', report_dt)::date as month_start,
-    bool_or(student and report_period) as student,
-    bool_or(self_8788 and report_period) as self_8788,
-    bool_or(self_89 and report_period) as self_89,
-    bool_or(other_code and report_period) as other_code,
-    bool_or(tik_cik and portfolio_amt > 0) as tik_cik,
-    bool_or(report_period and not tik_cik and portfolio_amt > 0) as non_tik_cik,
-    sum(portfolio_amt) filter (where report_period) as portfolio_amt,
+    bool_or(university) as university,
+    bool_or(non_university) as non_university,
+    bool_or(self_8788) as self_8788,
+    bool_or(self_89) as self_89,
+    bool_or(other_code) as other_code,
+    bool_or(self_outside_university) as self_outside_university,
+    bool_or(other_outside_university) as other_outside_university,
+    bool_or(tik_cik) as tik_cik,
+    bool_or(non_tik_cik) as non_tik_cik,
+    (array_agg(org order by portfolio_amt desc, org) filter (where org is not null))[1] as payment_org,
+    sum(portfolio_amt) as portfolio_amt,
     sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt
-from qualified
+from by_org
 -- Дата остаётся видимой в проверке покрытия даже при отсутствии подходящих выплат.
-group by case when portfolio_amt > 0 then epk_id end, report_dt;
+group by epk_id, report_dt;
