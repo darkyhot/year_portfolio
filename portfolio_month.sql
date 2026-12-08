@@ -2,13 +2,13 @@
 -- агрегаты по клиенту и отчётной дате, включая ФОТ без идентификатора клиента.
 create temp table portfolio_rows on commit drop as
 with exceptions as (
-    select U&"\0069nn"::bigint as org from s_grnplm_ld_salesntwrk_data_r1.uzp_dim_education_organization
+    select U&"\0069nn"::bigint as org from {schema}.uzp_dim_education_organization
     union
-    select U&"\0069nn"::bigint from s_grnplm_ld_salesntwrk_data_r1.uzp_data_epk_consolidation
+    select U&"\0069nn"::bigint from {schema}.uzp_data_epk_consolidation
     where reference_holding_name = 'МИНОБОРОНЫ'
 ), tik_cik_orgs as (
     select distinct U&"\0069nn"::bigint as org
-    from s_grnplm_ld_salesntwrk_data_r1.uzp_dim_type_inn_np_nfl
+    from {schema}.uzp_dim_type_inn_np_nfl
     where group_id = 7
 ), org_totals as (
     select epk_id, report_dt, gosb, org,
@@ -40,10 +40,10 @@ with exceptions as (
                     else m.sys_gosb_id
                 end as gosb,
                 case when m.U&"\0069nn" = 'Не определено' then '0' else m.U&"\0069nn" end as org
-            from s_grnplm_ld_salesntwrk_data_r1.uzp_data_payroll_m m
+            from {schema}.uzp_data_payroll_m m
             where m.report_dt >= %(tenure_start)s and m.report_dt < %(period_end)s
         ) p
-        left join s_grnplm_ld_salesntwrk_data_r1.uzp_dim_enrollment_type d
+        left join {schema}.uzp_dim_enrollment_type d
             on p.enrollment_type = d.enrollment_type_id
     ) classified
     group by epk_id, report_dt, gosb, org

@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from portfolio import STAGE_SQL, MONTH_STATS_SQL, YEAR_SQL, SCHEMA, REPORT_START, TENURE_START, _check_balance, _next_month, write_report
+from portfolio import (
+    STAGE_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START, _check_balance, _next_month, write_report,
+)
 
 
 SETUP = r'''
@@ -197,7 +199,7 @@ def run_sql(psql, extra_payroll='', verify_clients=False):
     report_start = f"date '{REPORT_START}'"
     commands = [
         'begin;', SETUP, extra_payroll,
-        STAGE_SQL.replace(f'{SCHEMA}.', 'pg_temp.')
+        STAGE_SQL.format(schema='"pg_temp"')
         .replace('%(tenure_start)s', f"date '{TENURE_START}'")
         .replace('%(report_start)s', report_start)
         .replace('%(period_end)s', f"date '{_next_month(last_month)}'"),

@@ -10,7 +10,6 @@ from time import perf_counter
 ROOT = Path(__file__).resolve().parent
 REPORT_START = date(2024, 1, 1)
 TENURE_START = REPORT_START.replace(year=REPORT_START.year - 2)
-SCHEMA = 's_grnplm_ld_salesntwrk_data_r1'
 SOURCES = (
     'uzp_data_payroll_m', 'uzp_dim_education_organization',
     'uzp_dim_enrollment_type', 'uzp_data_epk_consolidation', 'uzp_dim_type_inn_np_nfl',
@@ -50,13 +49,17 @@ def _check_balance(data, last_year):
             raise ValueError(f'Годовой баланс за {year} год не сходится')
 
 
-def calculate(connection, through, progress=print, sql_timeout_min=120):
+def calculate(connection, through, progress=print, sql_timeout_min=120, *, schema):
     """Загрузить весь период во временную таблицу и вернуть агрегаты."""
     last = date.fromisoformat(f'{through}-01')
     if last < REPORT_START:
         raise ValueError('Укажите последний закрытый месяц в формате ГГГГ-ММ начиная с 2024-01')
     if not isinstance(sql_timeout_min, int) or sql_timeout_min < 1:
         raise ValueError('Укажите таймаут SQL в целых минутах')
+    if not isinstance(schema, str) or not schema.strip() or '\0' in schema:
+        raise ValueError('Укажите имя схемы в SCHEMA')
+    quoted_schema = '"' + schema.replace('"', '""') + '"'
+    stage_sql = STAGE_SQL.format(schema=quoted_schema.replace('%', '%%'))
     metrics = []
     missing_tenure_months = []
     with connection:
@@ -64,12 +67,12 @@ def calculate(connection, through, progress=print, sql_timeout_min=120):
             cursor.execute('set transaction isolation level repeatable read')
             cursor.execute('set local statement_timeout = %s', (sql_timeout_min * 60_000,))
             for table in SOURCES:
-                cursor.execute('select to_regclass(%s)', (f'{SCHEMA}.{table}',))
+                cursor.execute('select to_regclass(%s)', (f'{quoted_schema}.{table}',))
                 if cursor.fetchone()[0] is None:
-                    raise RuntimeError(f'В базе отсутствует {SCHEMA}.{table}')
+                    raise RuntimeError(f'В базе отсутствует {quoted_schema}.{table}')
             progress(f'Загрузка во временную таблицу · {TENURE_START:%Y-%m} — {last:%Y-%m} · один запрос к ведомости')
             stage_started = perf_counter()
-            cursor.execute(STAGE_SQL, {
+            cursor.execute(stage_sql, {
                 'tenure_start': TENURE_START, 'report_start': REPORT_START, 'period_end': _next_month(last),
             })
             progress(f'Временная таблица готова за {(perf_counter() - stage_started) / 60:.1f} мин · проверяю покрытие месяцев')
