@@ -15,8 +15,9 @@ SOURCES = (
     'uzp_dim_enrollment_type', 'uzp_data_epk_consolidation', 'uzp_dim_type_inn_np_nfl',
 )
 STAGE_SQL = (ROOT / 'portfolio_month.sql').read_text(encoding='utf-8')
-DEMOGRAPHICS_SOURCE = 'yva_etl_epk_campaign_daily_r'
+DEMOGRAPHICS_SOURCE = 'yva_etl_epk_campaign_daily_r_materialized'
 DEMOGRAPHICS_SQL = (ROOT / 'portfolio_demographics.sql').read_text(encoding='utf-8')
+RED_TABLE_SOURCE = 'fl_prom_v2_ssa'
 YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
 MONTH_STATS_SQL = '''
@@ -65,11 +66,13 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
     if not isinstance(sql_timeout_min, int) or sql_timeout_min < 1:
         raise ValueError('Укажите таймаут SQL в целых минутах')
     quoted_schema = _quote_schema(schema, 'SCHEMA')
-    quoted_demographics_schema = _quote_schema(demographics_schema, 'DEMOGRAPHICS_SCHEMA')
+    quoted_uzp_schema = _quote_schema(demographics_schema, 'DEMOGRAPHICS_SCHEMA')
     sources = [f'{quoted_schema}.{table}' for table in SOURCES]
-    sources.append(f'{quoted_demographics_schema}.{DEMOGRAPHICS_SOURCE}')
+    sources.extend(f'{quoted_uzp_schema}.{table}' for table in (DEMOGRAPHICS_SOURCE, RED_TABLE_SOURCE))
     stage_sql = STAGE_SQL.format(schema=quoted_schema.replace('%', '%%'))
-    demographics_sql = DEMOGRAPHICS_SQL.format(schema=quoted_demographics_schema)
+    demographics_sql = DEMOGRAPHICS_SQL.format(schema=quoted_uzp_schema)
+    year_sql = YEAR_SQL.format(uzp_schema=quoted_uzp_schema.replace('%', '%%'))
+    period_end = _next_month(last)
     metrics = []
     missing_tenure_months = []
     with connection:
@@ -83,7 +86,7 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
             progress(f'Загрузка во временную таблицу · {TENURE_START:%Y-%m} — {last:%Y-%m} · один запрос к ведомости')
             stage_started = perf_counter()
             cursor.execute(stage_sql, {
-                'tenure_start': TENURE_START, 'report_start': REPORT_START, 'period_end': _next_month(last),
+                'tenure_start': TENURE_START, 'report_start': REPORT_START, 'period_end': period_end,
             })
             progress(f'Временная таблица готова за {(perf_counter() - stage_started) / 60:.1f} мин · проверяю покрытие месяцев')
             cursor.execute('analyze portfolio_rows')
@@ -111,7 +114,9 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
             progress(f'Витрина клиентов загружена за {(perf_counter() - demographics_started) / 60:.1f} мин')
             progress('Расчёт портфеля, переходов и детализации по временным таблицам')
             annual_started = perf_counter()
-            cursor.execute(YEAR_SQL, {'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START})
+            cursor.execute(year_sql, {
+                'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START, 'period_end': period_end,
+            })
             data = cursor.fetchone()[0]
             progress(f'Годовой расчёт завершён за {(perf_counter() - annual_started) / 60:.1f} мин')
     data.update(through=through, monthly=metrics,

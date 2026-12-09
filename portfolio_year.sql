@@ -3,6 +3,7 @@ with totals as (
     select epk_id, extract(year from month_start)::int as year, count(*) as active_months,
         min(extract(month from month_start))::int as first_month,
         max(extract(month from month_start))::int as last_active_month,
+        bit_or(1 << (extract(month from month_start)::int - 1)) as payment_months,
         (array_agg(payment_org order by report_dt desc))[1] as payment_org,
         bool_or(university) and count(*) filter (where non_university) < 8 as is_university,
         bool_or(tik_cik) and count(*) filter (where non_tik_cik) < 8 as is_tik_cik,
@@ -61,7 +62,7 @@ with totals as (
         when h.active_months <= 2 then 'rare'
         else 'other'
     end as category,
-    -- Биты: 1 — ГПХ, 2 — стаж 1+, 4 — стаж 2+, 8 — регулярность.
+    -- Биты: 1 — ГПХ, 2 — стаж 1+, 4 — стаж 2+, 8 — регулярность, 16 — Красная таблица, 32 — Вахтовик.
     (case when gph_amt * 5 > portfolio_amt * 4 then 1 else 0 end
         + case when tenure_one then 2 else 0 end
         + case when tenure_one and eligible_two_years_ago then 4 else 0 end
@@ -73,8 +74,37 @@ with totals as (
         ) then 8 else 0 end) as quality_mask
     from history h
     left join rolling r on r.epk_id = h.epk_id and h.year = %(last_year)s
+), red_table as (
+    select distinct extract(year from report_dt)::int as year, epk_id
+    from (
+        select report_dt, epk_id
+        from {uzp_schema}.fl_prom_v2_ssa
+        where report_dt >= %(report_start)s and report_dt < %(period_end)s
+          and epk_id is not null
+        group by report_dt, epk_id
+        having coalesce(sum(amt_fot_prm), 0) > 0 and coalesce(sum(amt_fot_tm), 0) = 0
+    ) by_date
+), shift_cycles as (
+    select 2 * cycle_length as months, bit_or(1 << month_index) as payment_months
+    from generate_series(2, 6) as cycle(cycle_length)
+    join generate_series(1, 5) as paid(paid_months) on paid_months < cycle_length
+    join generate_series(0, 5) as offset_in_cycle(phase) on phase < cycle_length
+    join generate_series(0, 11) as calendar(month_index) on month_index < 2 * cycle_length
+    where (month_index + phase) % cycle_length < paid_months
+    group by cycle_length, paid_months, phase
+), shift_patterns as (
+    -- Календарей за 12 месяцев не больше 4096. Ищем два цикла один раз для каждого календаря.
+    select distinct closed_months, calendar.payment_months
+    from generate_series(4, 12) as report(closed_months)
+    join generate_series(1, 4095) as calendar(payment_months) on calendar.payment_months < (1 << closed_months)
+    join shift_cycles as cycles on cycles.months <= closed_months
+    join generate_series(0, 8) as positions(start_month) on start_month + cycles.months <= closed_months
+        and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months
 )
-select g.epk_id, g.year, g.category, g.first_year, g.quality_mask, g.payment_org, g.period_end_month,
+select g.epk_id, g.year, g.category, g.first_year,
+    g.quality_mask + case when red.epk_id is not null then 16 else 0 end
+        + case when shift_patterns.payment_months is not null then 32 else 0 end as quality_mask,
+    g.payment_org, g.period_end_month,
     case
         when g.portfolio_amt < 2500 * g.active_months then '0'
         when g.portfolio_amt < 10000 * g.active_months then '2500'
@@ -90,6 +120,9 @@ select g.epk_id, g.year, g.category, g.first_year, g.quality_mask, g.payment_org
         max(case when g.year = 2025 then g.category end) over (partition by g.epk_id)
     end as category_2025
 from groups g
+left join red_table red on red.epk_id = g.epk_id and red.year = g.year
+left join shift_patterns on shift_patterns.closed_months = g.period_end_month
+    and shift_patterns.payment_months = g.payment_months
 window w as (partition by g.epk_id order by g.year);
 
 analyze portfolio_annual;
@@ -111,7 +144,7 @@ with employer_profiles as (
     select year, category, first_year, first_category, category_2025, payment_org, filter.mask,
         sum(people)::bigint as people
     from employer_profiles
-    join generate_series(0, 15) as filter(mask) on (quality_mask & filter.mask) = filter.mask
+    join generate_series(0, 63) as filter(mask) on (quality_mask & filter.mask) = filter.mask
     group by year, category, first_year, first_category, category_2025, payment_org, filter.mask
 ), structure_counts as (
     select year, category, first_year, first_category, category_2025, mask, segment_name, industry_name,
