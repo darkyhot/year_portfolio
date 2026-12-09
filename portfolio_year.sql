@@ -90,7 +90,7 @@ with totals as (
     join generate_series(1, 5) as paid(paid_months) on paid_months < cycle_length
     join generate_series(0, 5) as offset_in_cycle(phase) on phase < cycle_length
     join generate_series(0, 11) as calendar(month_index) on month_index < 2 * cycle_length
-    where (month_index + phase) % cycle_length < paid_months
+    where mod(month_index + phase, cycle_length) < paid_months
     group by cycle_length, paid_months, phase
 ), shift_patterns as (
     -- Календарей за 12 месяцев не больше 4096. Ищем два цикла один раз для каждого календаря.

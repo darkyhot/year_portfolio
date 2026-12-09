@@ -368,15 +368,19 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
     report_start = f"date '{REPORT_START}'"
     commands = [
         'begin;', SETUP, extra_payroll,
-        STAGE_SQL.format(schema='"pg_temp"')
-        .replace('%(tenure_start)s', f"date '{TENURE_START}'")
-        .replace('%(report_start)s', report_start)
-        .replace('%(period_end)s', f"date '{_next_month(last_month)}'"),
+        STAGE_SQL.format(schema='"pg_temp"') % {
+            'tenure_start': f"date '{TENURE_START}'",
+            'report_start': report_start,
+            'period_end': f"date '{_next_month(last_month)}'",
+        },
         MONTH_STATS_SQL + ';',
         DEMOGRAPHICS_SQL.format(schema='"pg_temp"'),
-        YEAR_SQL.format(uzp_schema='"pg_temp"')
-        .replace('%(last_year)s', str(last_month.year)).replace('%(last_month)s', str(last_month.month))
-        .replace('%(report_start)s', report_start).replace('%(period_end)s', f"date '{_next_month(last_month)}'"),
+        YEAR_SQL.format(uzp_schema='"pg_temp"') % {
+            'last_year': last_month.year,
+            'last_month': last_month.month,
+            'report_start': report_start,
+            'period_end': f"date '{_next_month(last_month)}'",
+        },
     ]
     if verify_clients:
         commands.append('''
