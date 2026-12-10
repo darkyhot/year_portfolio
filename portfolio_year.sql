@@ -53,6 +53,9 @@ with totals as (
         when is_university then 'university'
         when not other_code and self_8788 then 'self_8788'
         when not other_code and self_89 then 'self_89'
+        else 'standard'
+    end as recipient_type,
+    case
         when h.active_months >= 8 then 'stable'
         when year = first_year and last_active_month = period_end_month
             and h.active_months <= 2 and first_month >= period_end_month - 1 then 'new_active_short'
@@ -61,7 +64,7 @@ with totals as (
         when year = %(last_year)s and h.active_months + 12 - %(last_month)s >= 8 then 'undetermined'
         when h.active_months <= 2 then 'rare'
         else 'other'
-    end as category,
+    end as time_category,
     -- Биты: 1 — ГПХ, 2 — стаж 1+, 4 — стаж 2+, 8 — регулярность, 16 — Красная таблица, 32 — Вахтовик.
     (case when gph_amt * 5 > portfolio_amt * 4 then 1 else 0 end
         + case when tenure_one then 2 else 0 end
@@ -74,6 +77,9 @@ with totals as (
         ) then 8 else 0 end) as quality_mask
     from history h
     left join rolling r on r.epk_id = h.epk_id and h.year = %(last_year)s
+), categories as (
+    select g.*, time_category || ':' || recipient_type as category
+    from groups g
 ), red_table as (
     select distinct extract(year from report_dt)::int as year, epk_id
     from (
@@ -101,7 +107,7 @@ with totals as (
     join generate_series(0, 8) as positions(start_month) on start_month + cycles.months <= closed_months
         and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months
 )
-select g.epk_id, g.year, g.category, g.first_year,
+select g.epk_id, g.year, g.category, g.time_category, g.first_year,
     g.quality_mask + case when red.epk_id is not null then 16 else 0 end
         + case when shift_patterns.payment_months is not null then 32 else 0 end as quality_mask,
     g.payment_org, g.period_end_month,
@@ -119,7 +125,7 @@ select g.epk_id, g.year, g.category, g.first_year,
     case when g.year >= 2025 then
         max(case when g.year = 2025 then g.category end) over (partition by g.epk_id)
     end as category_2025
-from groups g
+from categories g
 left join red_table red on red.epk_id = g.epk_id and red.year = g.year
 left join shift_patterns on shift_patterns.closed_months = g.period_end_month
     and shift_patterns.payment_months = g.payment_months
@@ -213,17 +219,17 @@ with employer_profiles as (
     from attribute_counts
     group by year, category, first_year, first_category, category_2025
 ), changes as (
-    select a.year + 1 as year, a.category as from_category, b.category as to_category, count(*) as people
+    select a.year + 1 as year, a.time_category as from_category, b.time_category as to_category, count(*) as people
     from portfolio_annual a
     left join portfolio_annual b on b.epk_id = a.epk_id and b.year = a.year + 1
     where a.year < %(last_year)s
-    group by a.year + 1, a.category, b.category
+    group by a.year + 1, a.time_category, b.time_category
     union all
-    select b.year, null, b.category, count(*)
+    select b.year, null, b.time_category, count(*)
     from portfolio_annual b
     left join portfolio_annual a on a.epk_id = b.epk_id and a.year = b.year - 1
     where b.year > 2024 and a.epk_id is null
-    group by b.year, b.category
+    group by b.year, b.time_category
 )
 select json_build_object(
     'cells', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, people, category_2025, profile)
