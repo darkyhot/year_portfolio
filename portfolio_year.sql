@@ -158,6 +158,20 @@ with employer_profiles as (
             order by segment_name, industry_name) as structure
     from structure_counts
     group by year, category, first_year, first_category, category_2025, mask
+), ranked_companies as (
+    select e.*, row_number() over (
+        partition by year, category, first_year, first_category, category_2025, mask
+        order by people desc, payment_org
+    ) as position
+    from employers_by_filter e
+    where payment_org is not null
+), top_companies as (
+    select year, category, first_year, first_category, category_2025, mask,
+        json_agg(json_build_array(coalesce(inn, payment_org::text), company_name, people) order by position) as companies
+    from ranked_companies
+    left join portfolio_orgs on org = payment_org
+    where position <= 10
+    group by year, category, first_year, first_category, category_2025, mask
 ), latest_demographics as (
     select epk_id, citizenship, birth_date
     from (
@@ -218,6 +232,8 @@ select json_build_object(
         order by year, from_category, to_category) from changes), '[]'::json),
     'company_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, mask, structure)
         order by year, category, first_year, first_category, category_2025, mask) from company_structure), '[]'::json),
+    'top_companies', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, mask, companies)
+        order by year, category, first_year, first_category, category_2025, mask) from top_companies), '[]'::json),
     'client_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, structure)
         order by year, category, first_year, first_category, category_2025) from client_structure), '[]'::json)
 );

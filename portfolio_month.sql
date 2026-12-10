@@ -2,8 +2,10 @@
 -- агрегаты по клиенту и отчётной дате, включая ФОТ без идентификатора клиента.
 create temp table portfolio_orgs on commit drop as
 select U&"\0069nn"::bigint as org,
+    min(btrim(U&"\0069nn"::text)) as inn,
     min(nullif(btrim(segment_name), '')) as segment_name,
     min(nullif(btrim(industry_name), '')) as industry_name,
+    min(nullif(btrim(company_name), '')) as company_name,
     bool_or(reference_holding_name = 'МИНОБОРОНЫ') as military
 from {schema}.uzp_data_epk_consolidation
 where U&"\0069nn" is not null
@@ -16,14 +18,14 @@ with org_flags as (
     select org, bool_or(university) as university, bool_or(tik_cik) as tik_cik,
         bool_or(exempt) as exempt
     from (
-        select U&"\0069nn"::bigint as org, true as university, false as tik_cik, true as exempt
+        select U&"\0069nn"::bigint as org, false as university, false as tik_cik, true as exempt
         from {schema}.uzp_dim_education_organization
         union all
         select org, false, false, true from portfolio_orgs where military
         union all
-        select U&"\0069nn"::bigint, false, true, false
+        select U&"\0069nn"::bigint, group_id in (4, 5), group_id = 7, false
         from {schema}.uzp_dim_type_inn_np_nfl
-        where group_id = 7
+        where group_id in (4, 5, 7)
     ) sources
     group by org
 ), org_totals as (

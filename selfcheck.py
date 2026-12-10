@@ -37,15 +37,15 @@ insert into uzp_dim_enrollment_type values
 create temp table uzp_dim_education_organization (U&"\0069nn" text);
 insert into uzp_dim_education_organization values ('222'), ('222');
 create temp table uzp_data_epk_consolidation (
-    U&"\0069nn" text, reference_holding_name text, segment_name text, industry_name text
+    U&"\0069nn" text, reference_holding_name text, segment_name text, industry_name text, company_name text
 );
 insert into uzp_data_epk_consolidation values
-    ('111', null, 'Малый бизнес', 'Торговля'),
-    ('111', null, ' ', 'Торговля'),
-    ('222', null, 'Государственный сектор', 'Образование'),
-    ('333', null, 'Государственный сектор', 'Государственное управление');
+    ('111', null, 'Малый бизнес', 'Торговля', 'Торговая компания'),
+    ('111', null, ' ', 'Торговля', ' '),
+    ('222', null, 'Государственный сектор', 'Образование', 'Учебный центр'),
+    ('333', null, 'Государственный сектор', 'Государственное управление', 'Избирательная комиссия');
 create temp table uzp_dim_type_inn_np_nfl (U&"\0069nn" text, group_id int);
-insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('111', 5), ('111', 8);
+insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('222', 4), ('222', 5), ('111', 8);
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
 select dt::date, -1, 3, 1000 from generate_series(date '2022-01-01', date '2026-11-01', interval '1 month') dt;
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
@@ -147,10 +147,10 @@ from (values
 
 EDGE_COMPANIES = r'''
 insert into uzp_data_epk_consolidation values
-    ('444', null, 'Микробизнес', 'Торговля'),
-    ('555', null, 'Средний бизнес', 'Производство'),
-    ('555', null, '', 'Производство'),
-    ('666', null, 'Крупный бизнес', 'Услуги');
+    ('444', null, 'Микробизнес', 'Торговля', 'Магазин'),
+    ('555', null, 'Средний бизнес', 'Производство', ' Завод '),
+    ('555', null, '', 'Производство', ' '),
+    ('666', null, 'Крупный бизнес', 'Услуги', 'Сервисная компания');
 insert into mis_data_payroll_m
     (report_dt, epk_id, enrollment_type, amt, inn, sys_tb_id, sys_gosb_id, agrmnt_num)
 values
@@ -164,6 +164,30 @@ values
     ('2026-08-01', 304, 1, 4500, '777', 41, 10, 'Договор'),
     ('2026-09-01', 305, 1, 4500, '555', 41, 10, 'Договор'),
     ('2026-09-01', 305, 1, 4500, '666', 41, 10, 'Договор');
+'''
+
+
+EDGE_EDUCATION = r'''
+insert into uzp_dim_type_inn_np_nfl values
+    ('9104', 4), ('9105', 5), ('9107', 4), ('9107', 5), ('9107', 5), ('9108', 8);
+insert into uzp_dim_education_organization values ('9106');
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+values ('2024-04-01', 901, 1, 4000, '9104'), ('2024-04-01', 902, 1, 4000, '9105'),
+       ('2024-04-01', 903, 1, 200, '9106'), ('2024-04-01', 904, 1, 4000, '9107'),
+       ('2024-04-01', 905, 1, 200, '9104'), ('2024-04-01', 906, 1, 4000, '9108');
+'''
+
+
+EDGE_COMPANY_RANKING = r'''
+insert into uzp_data_epk_consolidation
+select (8200 + company)::text, null, 'Малый бизнес', 'Услуги', 'Компания ' || company
+from generate_series(1, 12) company;
+insert into uzp_data_epk_consolidation values ('08201', null, null, null, ' ');
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select date '2024-06-01', 10000 + company * 100 + person,
+    case when person <= company then 49 else 1 end, 4500, (8200 + company)::text
+from generate_series(1, 12) company
+cross join lateral generate_series(1, 30 - (company + 1) / 2) person;
 '''
 
 
@@ -248,10 +272,13 @@ DEMO_PAYROLL = r'''
 insert into uzp_data_epk_consolidation
 select (1000 + n)::text, null,
     (array['Микробизнес','Малый бизнес','Средний бизнес','Крупный бизнес','Государственный сектор'])[1 + n % 5],
-    (array['Торговля','Образование','IT и телеком','Производство','Транспорт','Строительство','Услуги',null])[1 + (n / 3) % 8]
+    (array['Торговля','Образование','IT и телеком','Производство','Транспорт','Строительство','Услуги',null])[1 + (n / 3) % 8],
+    case when n <= 40 then 'Образовательный центр № ' || n else 'Компания № ' || n end
 from generate_series(1, 320) n;
 insert into uzp_dim_education_organization
 select (1000 + n)::text from generate_series(1, 40) n;
+insert into uzp_dim_type_inn_np_nfl
+select (1000 + n)::text, 4 + n % 2 from generate_series(1, 40) n;
 update uzp_data_epk_consolidation
 set segment_name = 'Государственный сектор', industry_name = 'Образование'
 where inn::bigint between 1001 and 1040;
@@ -387,7 +414,7 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
             select json_agg(json_build_array(epk_id, year, category, quality_mask, payment_band))
             from portfolio_annual
             where epk_id in (101, 102, 109, 700) or epk_id between 113 and 140
-                or epk_id between 600 and 630 or epk_id between 801 and 811
+                or epk_id between 600 and 630 or epk_id between 801 and 811 or epk_id between 901 and 906
         ;''')
     commands.append('rollback;')
     result = subprocess.run([*psql, '-qXAt', '-v', 'ON_ERROR_STOP=1'], input='\n'.join(commands),
@@ -399,11 +426,20 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
 
 def check_company_structure(data):
     actual = {}
+    org_counts = {}
     for year, category, first_year, first_category, category_2025, selected, structure in data['company_structure']:
         key = (year, category, first_year, first_category, category_2025, selected)
         assert key not in actual
         assert all(0 <= companies <= people for _, _, people, companies in structure)
         actual[key] = sum(people for _, _, people, _ in structure)
+        org_counts[key] = sum(companies for _, _, _, companies in structure)
+    ranked_counts = {}
+    for *key, companies in data['top_companies']:
+        assert companies == sorted(companies, key=lambda company: (-company[2], int(company[0])))
+        assert len({int(inn) for inn, _, _ in companies}) == len(companies)
+        assert sum(people for _, _, people in companies) <= actual[tuple(key)]
+        ranked_counts[tuple(key)] = len(companies)
+    assert ranked_counts == {key: min(count, 10) for key, count in org_counts.items() if count}
     expected = {}
     for year, category, first_year, first_category, _, category_2025, profile in data['cells']:
         for selected in range(64):
@@ -485,6 +521,26 @@ def main():
     assert rare_structure[0, None, None] == (2, 1)
     assert (0, 'Крупный бизнес', 'Услуги') not in rare_structure
     assert (0, 'Микробизнес', 'Торговля') not in rare_structure
+    rare_top = {mask: companies for year, category, first_year, _, _, mask, companies in company_cases['top_companies']
+                if (year, category, first_year) == (2026, 'rare', 2026)}
+    assert ['555', 'Завод', 3] in rare_top[0] and ['777', None, 1] in rare_top[0]
+    assert rare_top[1] == [['555', 'Завод', 1]]
+    education = run_sql(args.psql, EDGE_EDUCATION, verify_clients=True)
+    assert {(epk, category, band) for epk, _, category, _, band in json.loads(education[-1]) if epk >= 901} == {
+        (901, 'university', '2500'), (902, 'university', '2500'), (903, 'rare', '0'),
+        (904, 'university', '2500'), (906, 'rare', '2500'),
+    }
+    april_before = lines[archive_months + 3].split('|')
+    april_after = education[archive_months + 3].split('|')
+    assert int(april_after[2]) - int(april_before[2]) == 5
+    assert int(april_after[3]) - int(april_before[3]) == 16200
+    ranking = json.loads(run_sql(args.psql, EDGE_COMPANY_RANKING)[-1])
+    check_company_structure(ranking)
+    rankings = {mask: companies for year, category, _, _, _, mask, companies in ranking['top_companies']
+                if (year, category) == (2024, 'rare')}
+    assert rankings[0][0] == ['08201', 'Компания 1', 29]
+    assert [int(company[0]) for company in rankings[0]] == list(range(8201, 8211))
+    assert rankings[1] == [[str(8200 + number), f'Компания {number}', number] for number in range(12, 2, -1)]
     demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
     check_client_structure(demographic_cases)
     rare_demographics = {
