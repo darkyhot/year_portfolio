@@ -439,9 +439,9 @@ def check_company_structure(data):
         org_counts[key] = sum(companies for _, _, _, companies in structure)
     ranked_counts = {}
     for *key, companies in data['top_companies']:
-        assert companies == sorted(companies, key=lambda company: (-company[2], company[0]))
-        assert all(isinstance(organization_id, int) and organization_id > 0 for organization_id, _, _ in companies)
-        assert len({organization_id for organization_id, _, _ in companies}) == len(companies)
+        assert companies == sorted(companies, key=lambda company: (-company[2], int(company[0])))
+        assert all(isinstance(inn, str) and inn.isdecimal() for inn, _, _ in companies)
+        assert len({int(inn) for inn, _, _ in companies}) == len(companies)
         assert sum(people for _, _, people in companies) <= actual[tuple(key)]
         ranked_counts[tuple(key)] = len(companies)
     assert ranked_counts == {key: min(count, 10) for key, count in org_counts.items() if count}
@@ -528,11 +528,8 @@ def main():
     assert (0, 'Микробизнес', 'Торговля') not in rare_structure
     rare_top = {mask: companies for year, category, first_year, _, _, mask, companies in company_cases['top_companies']
                 if (year, category, first_year) == (2026, 'rare', 2026)}
-    plant_id = next(organization_id for organization_id, name, people in rare_top[0]
-                    if (name, people) == ('Завод', 3))
-    assert plant_id != 555
-    assert any((name, people) == (None, 1) for _, name, people in rare_top[0])
-    assert rare_top[1] == [[plant_id, 'Завод', 1]]
+    assert ['555', 'Завод', 3] in rare_top[0] and ['777', None, 1] in rare_top[0]
+    assert rare_top[1] == [['555', 'Завод', 1]]
     education = run_sql(args.psql, EDGE_EDUCATION, verify_clients=True)
     assert {(epk, category, band) for epk, _, category, _, band in json.loads(education[-1]) if epk >= 901} == {
         (901, 'university', '2500'), (902, 'university', '2500'), (903, 'rare', '0'),
@@ -546,14 +543,9 @@ def main():
     check_company_structure(ranking)
     rankings = {mask: companies for year, category, _, _, _, mask, companies in ranking['top_companies']
                 if (year, category) == (2024, 'rare')}
-    assert [name for _, name, _ in rankings[0]] == [f'Компания {number}' for number in range(1, 11)]
-    assert rankings[0][0][2] == 29
-    assert [(name, people) for _, name, people in rankings[1]] == [
-        (f'Компания {number}', number) for number in range(12, 2, -1)
-    ]
-    ids_by_name = {name: organization_id for organization_id, name, _ in rankings[0]}
-    assert all(ids_by_name.get(name, organization_id) == organization_id for organization_id, name, _ in rankings[1])
-    assert max(organization_id for companies in rankings.values() for organization_id, _, _ in companies) < 8200
+    assert rankings[0][0] == ['08201', 'Компания 1', 29]
+    assert [int(company[0]) for company in rankings[0]] == list(range(8201, 8211))
+    assert rankings[1] == [[str(8200 + number), f'Компания {number}', number] for number in range(12, 2, -1)]
     demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
     check_client_structure(demographic_cases)
     rare_demographics = {
@@ -621,7 +613,7 @@ def main():
     assert all(year >= REPORT_START.year and first_year >= REPORT_START.year
                for year, _, first_year, *_ in data['cells'])
     with tempfile.TemporaryDirectory() as output:
-        report_data = dict(data, through='2026-11')
+        report_data = dict(ranking, through='2026-11')
         report = write_report(report_data, Path(output) / 'portfolio.html')
         html = report.read_text(encoding='utf-8')
         assert '"changes":' in html and 'ИНН' not in html
