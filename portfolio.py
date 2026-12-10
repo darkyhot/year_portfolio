@@ -1,6 +1,8 @@
 """Рассчитать портфель в базе и сохранить отчёт с агрегированными числами."""
 
+import gzip
 import json
+from base64 import b64encode
 from datetime import date
 from pathlib import Path
 import re
@@ -20,6 +22,7 @@ DEMOGRAPHICS_SQL = (ROOT / 'portfolio_demographics.sql').read_text(encoding='utf
 RED_TABLE_SOURCE = 'fl_prom_v2_ssa'
 YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
+REPORT_COMPRESSION_THRESHOLD = 5_000_000
 MONTH_STATS_SQL = '''
     select month_start, count(*) as snapshots, sum(people)::bigint as people, sum(fot_amt) as fot_amt
     from (
@@ -128,9 +131,16 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
 def write_report(data, path=ROOT / 'output/portfolio.html'):
     """Подставить агрегаты в тот же отчёт, на котором согласован эскиз."""
     fragment = TEMPLATE.read_text(encoding='utf-8')
-    payload = json.dumps(data, ensure_ascii=False).replace('<', '\\u003c')
-    fragment = re.sub(r'(<script type="application/json" id="portfolio-year-data">).*?(</script>)',
-                      lambda match: match[1] + payload + match[2], fragment, count=1, flags=re.S)
+    payload = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    payload_bytes = payload.encode('utf-8')
+    data_tag = '<script type="application/json" id="portfolio-year-data">'
+    if len(payload_bytes) >= REPORT_COMPRESSION_THRESHOLD:
+        compressed = b64encode(gzip.compress(payload_bytes, mtime=0))
+        if len(compressed) < len(payload_bytes):
+            payload = compressed.decode('ascii')
+            data_tag = '<script type="application/octet-stream" id="portfolio-year-data" data-compression="gzip">'
+    fragment = re.sub(r'<script type="application/json" id="portfolio-year-data">.*?</script>',
+                      lambda match: data_tag + payload + '</script>', fragment, count=1, flags=re.S)
     document = '''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Зарплатный портфель</title>

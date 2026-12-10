@@ -2,7 +2,6 @@
 -- агрегаты по клиенту и отчётной дате, включая ФОТ без идентификатора клиента.
 create temp table portfolio_orgs on commit drop as
 select U&"\0069nn"::bigint as org,
-    min(btrim(U&"\0069nn"::text)) as inn,
     min(nullif(btrim(segment_name), '')) as segment_name,
     min(nullif(btrim(industry_name), '')) as industry_name,
     min(nullif(btrim(company_name), '')) as company_name,

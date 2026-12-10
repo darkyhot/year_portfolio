@@ -165,12 +165,18 @@ with employer_profiles as (
     ) as position
     from employers_by_filter e
     where payment_org is not null
+), leaders as (
+    select * from ranked_companies where position <= 10
+), report_company_ids as (
+    -- Идентификатор действует внутри отчёта. Ключ плательщика остаётся в базе.
+    select payment_org, row_number() over (order by payment_org) as organization_id
+    from (select distinct payment_org from leaders) companies
 ), top_companies as (
     select year, category, first_year, first_category, category_2025, mask,
-        json_agg(json_build_array(coalesce(inn, payment_org::text), company_name, people) order by position) as companies
-    from ranked_companies
+        json_agg(json_build_array(organization_id, company_name, people) order by position) as companies
+    from leaders
+    join report_company_ids using (payment_org)
     left join portfolio_orgs on org = payment_org
-    where position <= 10
     group by year, category, first_year, first_category, category_2025, mask
 ), latest_demographics as (
     select epk_id, citizenship, birth_date
