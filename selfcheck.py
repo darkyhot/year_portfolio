@@ -192,6 +192,10 @@ select date '2024-06-01', 10000 + company * 100 + person,
     case when person <= company then 49 else 1 end, 4500, (8200 + company)::text
 from generate_series(1, 12) company
 cross join lateral generate_series(1, 30 - (company + 1) / 2) person;
+insert into fl_prom_v2_ssa
+select date '2024-06-30', epk_id, amt, 0
+from mis_data_payroll_m
+where epk_id between 10101 and 11229 and enrollment_type = 49;
 '''
 
 
@@ -254,14 +258,21 @@ insert into fl_prom_v2_ssa values
     ('2024-01-31', 101, 100, 50),
     ('2024-01-31', 101, -100, -20),
     ('2024-02-29', 101, 0, 100),
+    ('2024-03-31', 101, 150, null),
+    ('2024-04-30', 101, 10, 0),
     ('2025-01-31', 101, 200, 100),
     ('2025-02-28', 101, -200, 100),
     ('2026-11-30', 101, null, 100),
+    ('2026-11-29', 101, 100, 0),
     ('2026-08-31', 102, 0, 100),
     ('2026-08-31', 102, 0, -100),
+    ('2026-09-30', 102, 80, 40),
+    ('2026-09-30', 102, 20, -40),
+    ('2026-09-30', 113, -10, 0),
     ('2026-10-31', 113, 100, 100),
     ('2026-10-31', 113, -100, -50),
-    ('2026-08-31', 700, 0, 100);
+    ('2026-08-31', 700, 0, 100),
+    ('2026-09-30', 700, 100, 0);
 '''
 
 
@@ -415,6 +426,13 @@ from mis_data_payroll_m
 where report_dt >= date '2024-01-01' and epk_id > 0
   and (epk_id + 3 * extract(year from report_dt)::int) % 17 < 3
 group by epk_id, extract(year from report_dt);
+
+insert into fl_prom_v2_ssa
+select min(report_dt) + 1, epk_id, 20000, 0
+from mis_data_payroll_m
+where report_dt >= date '2024-01-01' and epk_id > 0
+  and (epk_id + 5 * extract(year from report_dt)::int) % 13 < 3
+group by epk_id, extract(year from report_dt);
 '''
 
 
@@ -470,7 +488,7 @@ def check_company_structure(data):
     assert ranked_counts == {key: min(count, 10) for key, count in org_counts.items() if count}
     expected = {}
     for year, category, first_year, first_category, _, category_2025, profile in data['cells']:
-        for selected in range(64):
+        for selected in range(128):
             people = sum(count for mask, count in profile if mask & selected == selected)
             if people:
                 expected[year, category, first_year, first_category, category_2025, selected] = people
@@ -521,9 +539,15 @@ def main():
     assert {(epk, year) for epk, year, _, mask, _ in json.loads(red_lines[-1]) if mask & 16} == {
         (101, 2024), (101, 2026), (113, 2026),
     }
+    assert {(epk, year) for epk, year, _, mask, _ in json.loads(red_lines[-1]) if mask & 64} == {
+        (101, 2024), (101, 2026), (102, 2026),
+    }
     red_october = run_sql(args.psql, EDGE_RED_TABLE, verify_clients=True, last_month=date(2026, 10, 1))
     assert {(epk, year) for epk, year, _, mask, _ in json.loads(red_october[-1]) if mask & 16} == {
         (101, 2024), (113, 2026),
+    }
+    assert {(epk, year) for epk, year, _, mask, _ in json.loads(red_october[-1]) if mask & 64} == {
+        (101, 2024), (102, 2026),
     }
     shift_lines = run_sql(args.psql, EDGE_SHIFT_PATTERNS, verify_clients=True)
     shifts = {(epk, year) for epk, year, _, mask, _ in json.loads(shift_lines[-1]) if epk >= 801 and mask & 32}
@@ -584,6 +608,7 @@ def main():
     assert rankings[0][0] == ['08201', 'Компания 1', 29]
     assert [int(company[0]) for company in rankings[0]] == list(range(8201, 8211))
     assert rankings[1] == [[str(8200 + number), f'Компания {number}', number] for number in range(12, 2, -1)]
+    assert rankings[64] == rankings[65] == rankings[1]
     demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
     check_client_structure(demographic_cases)
     rare_demographics = {

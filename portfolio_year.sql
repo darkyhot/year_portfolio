@@ -65,7 +65,8 @@ with totals as (
         when h.active_months <= 2 then 'rare'
         else 'other'
     end as time_category,
-    -- Биты: 1 — ГПХ, 2 — стаж 1+, 4 — стаж 2+, 8 — регулярность, 16 — Красная таблица, 32 — Вахтовик.
+    -- Биты: 1 — ГПХ, 2 — стаж 1+, 4 — стаж 2+, 8 — регулярность,
+    -- 16 — Красная таблица, 32 — Вахтовик, 64 — Красная таблица пересечение.
     (case when gph_amt * 5 > portfolio_amt * 4 then 1 else 0 end
         + case when tenure_one then 2 else 0 end
         + case when tenure_one and eligible_two_years_ago then 4 else 0 end
@@ -81,15 +82,25 @@ with totals as (
     select g.*, time_category || ':' || recipient_type as category
     from groups g
 ), red_table as (
-    select distinct extract(year from report_dt)::int as year, epk_id
+    select extract(year from report_dt)::int as year, epk_id, bit_or(red_mask) as red_mask
     from (
-        select report_dt, epk_id
-        from {uzp_schema}.fl_prom_v2_ssa
-        where report_dt >= %(report_start)s and report_dt < %(period_end)s
-          and epk_id is not null
-        group by report_dt, epk_id
-        having coalesce(sum(amt_fot_prm), 0) > 0 and coalesce(sum(amt_fot_tm), 0) = 0
-    ) by_date
+        select report_dt, epk_id, case
+            when previous_fot > 0 and current_fot = 0 then 16
+            when previous_fot = 0 and current_fot > 0 then 64
+            else 0
+        end as red_mask
+        from (
+            select report_dt, epk_id,
+                coalesce(sum(amt_fot_prm), 0) as previous_fot,
+                coalesce(sum(amt_fot_tm), 0) as current_fot
+            from {uzp_schema}.fl_prom_v2_ssa
+            where report_dt >= %(report_start)s and report_dt < %(period_end)s
+              and epk_id is not null
+            group by report_dt, epk_id
+        ) by_date
+    ) red_flags
+    where red_mask <> 0
+    group by extract(year from report_dt), epk_id
 ), shift_cycles as (
     select 2 * cycle_length as months, bit_or(1 << month_index) as payment_months
     from generate_series(2, 6) as cycle(cycle_length)
@@ -108,7 +119,7 @@ with totals as (
         and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months
 )
 select g.epk_id, g.year, g.category, g.time_category, g.first_year,
-    g.quality_mask + case when red.epk_id is not null then 16 else 0 end
+    g.quality_mask + coalesce(red.red_mask, 0)
         + case when shift_patterns.payment_months is not null then 32 else 0 end as quality_mask,
     g.payment_org, g.period_end_month,
     case
@@ -150,7 +161,7 @@ with employer_profiles as (
     select year, category, first_year, first_category, category_2025, payment_org, filter.mask,
         sum(people)::bigint as people
     from employer_profiles
-    join generate_series(0, 63) as filter(mask) on (quality_mask & filter.mask) = filter.mask
+    join generate_series(0, 127) as filter(mask) on (quality_mask & filter.mask) = filter.mask
     group by year, category, first_year, first_category, category_2025, payment_org, filter.mask
 ), structure_counts as (
     select year, category, first_year, first_category, category_2025, mask, segment_name, industry_name,
