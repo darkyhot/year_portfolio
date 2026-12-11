@@ -164,6 +164,7 @@ window w as (partition by g.epk_id order by g.year);
 
 analyze portfolio_annual;
 
+create temp table portfolio_export on commit drop as
 with employer_profiles as (
     select year, category, first_year, first_category, category_2025, quality_mask, payment_org, count(*) as people
     from portfolio_annual
@@ -307,25 +308,42 @@ with employer_profiles as (
     where b.year > 2024 and a.epk_id is null
     group by b.year, b.time_category
 )
-select json_build_object(
-    'cells', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, people, category_2025, profile)
-        order by year, category, first_year, first_category, category_2025) from cells), '[]'::json),
-    'changes', coalesce((select json_agg(json_build_array(year, from_category, to_category, people)
-        order by year, from_category, to_category) from changes), '[]'::json),
-    'company_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, mask, structure)
-        order by year, category, first_year, first_category, category_2025, mask) from company_structure), '[]'::json),
-    'top_companies', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, mask, companies)
-        order by year, category, first_year, first_category, category_2025, mask) from top_companies), '[]'::json),
-    'client_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, structure)
-        order by year, category, first_year, first_category, category_2025) from client_structure), '[]'::json),
-    'company_profiles', json_build_object(
-        'companies', coalesce((select json_agg(json_build_array(identifier, company_name, company_type, segment_name, industry_name)
-            order by company_index) from profile_companies), '[]'::json),
-        'counts', coalesce((select json_agg(json_build_array(p.year, p.mode, c.company_index, p.recipients,
-                p.matched, p.paid_elsewhere) order by p.year, p.mode, p.matched desc, p.ratio desc, p.org)
-            from profile_ranked p join profile_companies c on c.org = p.org where p.position <= 10), '[]'::json),
-        'totals', coalesce((select json_agg(json_build_array(year, mode, company_type, segment, industry, company_count)
-                order by year, mode, company_type, segment, industry)
-            from profile_ranked where position = 1), '[]'::json)
-    )
-);
+-- Одна строка выгрузки на группу или пару «траектория, фильтр».
+select ''::text as cohort, 'cells' as section,
+    row_number() over (order by year, category, first_year, first_category, category_2025) as position,
+    json_build_array(year, category, first_year, first_category, people, category_2025, profile)::text as payload
+from cells
+union all
+select '', 'changes', row_number() over (order by year, from_category, to_category),
+    json_build_array(year, from_category, to_category, people)::text
+from changes
+union all
+select json_build_array(year, category, first_year, first_category, category_2025)::text, 'company_structure', mask,
+    json_build_array(year, category, first_year, first_category, category_2025, mask, structure)::text
+from company_structure
+union all
+select json_build_array(year, category, first_year, first_category, category_2025)::text, 'top_companies', mask,
+    json_build_array(year, category, first_year, first_category, category_2025, mask, companies)::text
+from top_companies
+union all
+select json_build_array(year, category, first_year, first_category, category_2025)::text, 'client_structure', 0,
+    json_build_array(year, category, first_year, first_category, category_2025, structure)::text
+from client_structure
+union all
+select '', 'profile_companies', company_index,
+    json_build_array(identifier, company_name, company_type, segment_name, industry_name)::text
+from profile_companies
+union all
+select '', 'profile_counts', row_number() over (order by p.year, p.mode, p.matched desc, p.ratio desc, p.org),
+    json_build_array(p.year, p.mode, c.company_index, p.recipients, p.matched, p.paid_elsewhere)::text
+from profile_ranked p
+join profile_companies c on c.org = p.org
+where p.position <= 10
+union all
+select '', 'profile_totals', row_number() over (order by year, mode, company_type, segment, industry),
+    json_build_array(year, mode, company_type, segment, industry, company_count)::text
+from profile_ranked
+where position = 1
+union all
+select '', 'segment_names', 0, to_json(segment_name)::text
+from (select distinct segment_name from structure_counts where segment_name is not null) names;

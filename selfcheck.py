@@ -14,8 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from portfolio import (
-    STAGE_SQL, DEMOGRAPHICS_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START,
-    _check_balance, _next_month, write_report,
+    STAGE_SQL, DEMOGRAPHICS_SQL, EXPORT_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START,
+    _DetailBlocks, _check_balance, _next_month, _read_report_rows, write_report,
 )
 
 
@@ -524,6 +524,7 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
             'report_start': report_start,
             'period_end': f"date '{_next_month(last_month)}'",
         },
+        "select 'REPORT_ROWS';", EXPORT_SQL + ';', "select 'REPORT_END';",
     ]
     if verify_clients:
         commands.append('''
@@ -537,7 +538,11 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
                             text=True, capture_output=True)
     if result.returncode:
         raise RuntimeError(result.stderr.strip())
-    return result.stdout.splitlines()
+    lines = result.stdout.splitlines()
+    start = lines.index('REPORT_ROWS')
+    end = lines.index('REPORT_END')
+    data = _read_report_rows(line.split('|', 2) for line in lines[start + 1:end])
+    return [*lines[:start], json.dumps(data, ensure_ascii=False), *lines[end + 1:]]
 
 
 def check_company_structure(data):
@@ -822,6 +827,18 @@ def main():
             packed = write_report(report_data, Path(output) / 'compressed.html').read_text(encoding='utf-8')
         payload = re.search(r'data-compression="gzip">(.*?)</script>', packed)[1]
         assert json.loads(gzip.decompress(b64decode(payload))) == report_data
+        details = _DetailBlocks()
+        with details.file, patch('portfolio.DETAIL_BLOCK_BYTES', 1):
+            entries = [('company_structure', ranking['company_structure'][0])]
+            first_cohort = entries[0][1][:5]
+            clients = next(row for row in ranking['client_structure'] if row[:5] == first_cohort)
+            entries.append(('client_structure', clients))
+            cohort = json.dumps(first_cohort, separators=(',', ':'), ensure_ascii=False)
+            stream = _read_report_rows(((section, cohort, json.dumps(row)) for section, row in entries), details)
+            report = write_report(dict(stream, through='2026-11'), Path(output) / 'stream.html').read_text(encoding='utf-8')
+            blocks = re.findall(r'id="portfolio-detail-\d+">(.*?)</script>', report)
+            assert stream['detail_index'] == {cohort: [0, 1]}
+            assert [json.loads(gzip.decompress(b64decode(block))) for block in blocks] == [[list(row)] for row in entries]
     print('Проверены ФОТ, группы, баланс, детализация, фильтры и профиль компаний.')
     if args.report:
         lines = run_sql(args.psql, DEMO_PAYROLL)

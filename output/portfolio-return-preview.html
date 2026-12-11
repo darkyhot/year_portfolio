@@ -358,12 +358,15 @@
 (async () => {
   const root = document.getElementById('portfolio-annual-chart');
   const dataBlock = document.getElementById('portfolio-year-data');
+  async function readCompressed(block) {
+    const bytes = Uint8Array.from(atob(block.textContent), char => char.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return new Response(stream).json();
+  }
   let data;
   try {
     if (dataBlock.dataset.compression === 'gzip') {
-      const bytes = Uint8Array.from(atob(dataBlock.textContent), char => char.charCodeAt(0));
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-      data = await new Response(stream).json();
+      data = await readCompressed(dataBlock);
     } else {
       data = JSON.parse(dataBlock.textContent);
     }
@@ -523,16 +526,62 @@
   const preview = root.querySelector('.company-preview');
   const drawer = root.querySelector('.company-drawer');
   const closeDrawerButton = drawer.querySelector('.company-close');
-  const companyData = new Map((data.company_structure || []).map(row => [JSON.stringify(row.slice(0, 6)), row[6]]));
-  const topCompanies = new Map((data.top_companies || []).map(row => [JSON.stringify(row.slice(0, 6)), row[6]]));
-  const clientStructure = new Map((data.client_structure || []).map(row => [JSON.stringify(row.slice(0, 5)), row[5]]));
+  const detailCache = new Map();
+  const inlineDetails = new Map();
+  const emptyDetail = () => ({structure: new Map(), top: new Map(), clients: null});
+  function indexDetail(store, section, row) {
+    const key = JSON.stringify(row.slice(0, 5));
+    if (!store.has(key)) store.set(key, emptyDetail());
+    const detail = store.get(key);
+    if (section === 'client_structure') detail.clients = row[5];
+    if (section === 'company_structure') detail.structure.set(row[5], row[6]);
+    if (section === 'top_companies') detail.top.set(row[5], row[6]);
+  }
+  for (const section of ['company_structure', 'top_companies', 'client_structure']) {
+    for (const row of data[section] || []) indexDetail(inlineDetails, section, row);
+  }
+
+  function loadDetailBlock(number) {
+    let task = detailCache.get(number);
+    detailCache.delete(number);
+    if (!task) {
+      task = readCompressed(document.getElementById(`portfolio-detail-${number}`)).then(rows => {
+        const index = new Map();
+        for (const [section, row] of rows) indexDetail(index, section, row);
+        return index;
+      }).catch(error => {
+        if (detailCache.get(number) === task) detailCache.delete(number);
+        throw error;
+      });
+    }
+    detailCache.set(number, task);
+    if (detailCache.size > 4) detailCache.delete(detailCache.keys().next().value);
+    return task;
+  }
+
+  async function loadDetail(entry) {
+    const key = JSON.stringify(cohortKey(entry));
+    const bounds = data.detail_index?.[key];
+    if (!bounds) return inlineDetails.get(key) || emptyDetail();
+    const [first, last] = bounds;
+    if (first === last) return (await loadDetailBlock(first)).get(key) || emptyDetail();
+    const detail = emptyDetail();
+    for (let number = first; number <= last; number++) {
+      const part = (await loadDetailBlock(number)).get(key);
+      if (!part) continue;
+      for (const [mask, rows] of part.structure) detail.structure.set(mask, rows);
+      for (const [mask, rows] of part.top) detail.top.set(mask, rows);
+      if (part.clients) detail.clients = part.clients;
+    }
+    return detail;
+  }
   const ageGroups = [['15', '15–19'], ['20', '20–29'], ['30', '30–39'], ['40', '40–49'],
     ['50', '50–59'], ['60', '60–69'], ['70', '70–79'], ['80', '80–90']];
   const paymentThresholds = [0, 2500, 10000, 50000, 75000, 150000, 500000, 1000000];
   const segmentPalette = ['#216877', '#4b909c', '#75a9b5', '#426b83', '#5f8b7b', '#a8cdd2', '#587991', '#adc4b7',
     '#35535e', '#769586', '#a3b8c5', '#317887', '#60767e', '#457869', '#8795ae'];
-  const segmentNames = [...new Set((data.company_structure || []).flatMap(row => row[6].map(([segment]) => segment))
-    .filter(segment => segment !== null))].sort((a, b) => a.localeCompare(b, 'ru'));
+  const segmentNames = (data.segment_names || [...new Set((data.company_structure || []).flatMap(row => row[6].map(([segment]) => segment))
+    .filter(segment => segment !== null))]).sort((a, b) => a.localeCompare(b, 'ru'));
   const segmentColors = new Map(segmentNames.map((name, index) => [name, segmentPalette[index % segmentPalette.length]]));
   const segmentColor = name => segmentColors.get(name) || '#c0cad4';
   const segmentLabel = name => name ?? 'Сегмент не указан';
@@ -541,17 +590,19 @@
   const activeFiltersLabel = () => filterOptions.filter(option => option.bit & selectedQuality).map(option => option.label).join(' · ') || 'Все клиенты';
   const sortByCount = (a, b) => b.count - a.count || (a.name || '').localeCompare(b.name || '', 'ru');
   let previewTimer;
+  let previewRequest = 0;
+  let drawerRequest = 0;
   let activeCompanyRow;
   let companyUnit = 0;
   let companyView = 'overview';
 
   const cohortKey = entry => [...entry.slice(0, 4), entry[5]];
 
-  function companyRanking(entry) {
+  function companyRanking(detail) {
     const section = make('section', 'company-chart');
     const title = make('h3', '', 'Топ-10 компаний по числу клиентов');
     section.append(title);
-    const companies = topCompanies.get(JSON.stringify([...cohortKey(entry), selectedQuality])) || [];
+    const companies = detail.top.get(selectedQuality) || [];
     if (!companies.length) {
       section.append(make('p', 'company-chart-note', 'Для этой строки нет данных о компаниях.'));
       return section;
@@ -577,9 +628,8 @@
     return section;
   }
 
-  function companyProfile(entry, unit = 0) {
-    const cohort = cohortKey(entry);
-    const selected = companyData.get(JSON.stringify([...cohort, selectedQuality])) || [];
+  function companyProfile(entry, detail, unit = 0) {
+    const selected = detail.structure.get(selectedQuality) || [];
     const segments = new Map();
     const industries = new Map();
     let companies = 0;
@@ -595,7 +645,7 @@
     }
     return {
       clients: countMatching(entry), companies,
-      available: companyData.has(JSON.stringify([...cohort, 0])),
+      available: detail.structure.has(0),
       segments: [...segments].map(([name, count]) => ({name, count})).sort(sortByCount),
       industries: [...industries.values()].sort(sortByCount),
     };
@@ -703,8 +753,7 @@
     return populations;
   }
 
-  function renderDemographics(entry, groupCount, charts, method) {
-    const rows = clientStructure.get(JSON.stringify(cohortKey(entry)));
+  function renderDemographics(entry, rows, groupCount, charts, method) {
     const clients = countMatching(entry);
     const populations = breakdown(rows, ['age', 'citizenship']);
     const ages = populations.get('age');
@@ -753,8 +802,7 @@
     charts.append(age, citizenship);
   }
 
-  function renderPayments(entry, groupCount, charts, method) {
-    const rows = clientStructure.get(JSON.stringify(cohortKey(entry)));
+  function renderPayments(entry, rows, groupCount, charts, method) {
     const clients = countMatching(entry);
     drawer.querySelector('.company-metrics').replaceWith(detailMetrics([
       ['Клиентов', format.format(clients)],
@@ -782,8 +830,9 @@
     charts.append(section);
   }
 
-  function renderCompanyDrawer() {
+  async function renderCompanyDrawer() {
     if (!activeCompanyRow) return;
+    const request = ++drawerRequest;
     const {entry, rows} = activeCompanyRow;
     const steps = originSteps(entry);
     const year = entry[0];
@@ -795,13 +844,26 @@
     const groupCount = rows.reduce((sum, row) => sum + countMatching(row), 0);
     const charts = drawer.querySelector('.company-charts');
     const method = drawer.querySelector('.company-method');
+    drawer.querySelector('.company-metrics').replaceWith(detailMetrics([['Клиентов', format.format(countMatching(entry))]]));
+    charts.replaceChildren(make('p', 'company-chart', 'Загружаем детализацию…'));
+    method.hidden = true;
+    let detail;
+    try {
+      detail = await loadDetail(entry);
+    } catch {
+      if (request === drawerRequest) {
+        charts.replaceChildren(make('p', 'company-chart', 'Не удалось прочитать детализацию. Откройте отчёт в браузере с поддержкой gzip.'));
+      }
+      return;
+    }
+    if (request !== drawerRequest) return;
     charts.replaceChildren();
     if (clientView) {
       const render = companyView === 'payments' ? renderPayments : renderDemographics;
-      render(entry, groupCount, charts, method);
+      render(entry, detail.clients, groupCount, charts, method);
       return;
     }
-    const profile = companyProfile(entry, companyUnit);
+    const profile = companyProfile(entry, detail, companyUnit);
     drawer.querySelector('.company-metrics').replaceWith(companyMetrics(profile, groupCount));
     method.textContent = 'Для клиента берём компанию на последнюю отчётную дату с портфельной выплатой в этом году. Если компаний несколько, выбираем компанию с наибольшей суммой выплат.';
     method.hidden = !profile.available;
@@ -820,7 +882,7 @@
       section.append(make('h3', '', 'Сегменты компаний'), overview);
       charts.append(section);
       if (companyUnit) {
-        charts.append(companyRanking(entry));
+        charts.append(companyRanking(detail));
       } else {
         const industries = make('section', 'company-chart');
         industries.append(make('h3', '', 'Отрасли'), distributionBars(profile.industries, total));
@@ -837,12 +899,21 @@
   }
 
   function hideCompanyPreview() {
+    previewRequest++;
     clearTimeout(previewTimer);
     preview.hidden = true;
   }
 
-  function showCompanyPreview(button, entry) {
-    const profile = companyProfile(entry);
+  async function showCompanyPreview(button, entry) {
+    const request = previewRequest;
+    let detail;
+    try {
+      detail = await loadDetail(entry);
+    } catch {
+      return;
+    }
+    if (request !== previewRequest) return;
+    const profile = companyProfile(entry, detail);
     if (!profile.available) return;
     const steps = originSteps(entry);
     const yearLine = make('div', 'company-years');
@@ -877,6 +948,7 @@
   function closeCompanyDrawer() {
     if (!activeCompanyRow) return;
     const {button} = activeCompanyRow;
+    drawerRequest++;
     activeCompanyRow = null;
     button.setAttribute('aria-expanded', 'false');
     drawer.hidden = true;

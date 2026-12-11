@@ -6,6 +6,8 @@ from base64 import b64encode
 from datetime import date
 from pathlib import Path
 import re
+from shutil import copyfileobj
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile
 from time import perf_counter
 
 
@@ -23,6 +25,12 @@ RED_TABLE_SOURCE = 'fl_prom_v2_ssa'
 YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
 REPORT_COMPRESSION_THRESHOLD = 5_000_000
+DETAIL_BLOCK_BYTES = 1_000_000
+EXPORT_SQL = '''
+    select section, cohort, payload
+    from portfolio_export
+    order by cohort, section, position
+'''
 MONTH_STATS_SQL = '''
     select month_start, count(*) as snapshots, sum(people)::bigint as people, sum(fot_amt) as fot_amt
     from (
@@ -33,6 +41,60 @@ MONTH_STATS_SQL = '''
     group by month_start
     order by month_start
 '''
+
+
+def _read_report_rows(rows, detail_blocks=None):
+    profile = {'companies': [], 'counts': [], 'totals': []}
+    data = {'cells': [], 'changes': [], 'company_profiles': profile, 'segment_names': []}
+    sections = {key: data[key] for key in ('cells', 'changes', 'segment_names')}
+    sections.update({f'profile_{key}': values for key, values in profile.items()})
+    if detail_blocks is None:
+        for key in ('company_structure', 'top_companies', 'client_structure'):
+            data[key] = sections[key] = []
+    for section, cohort, payload in rows:
+        if cohort and detail_blocks is not None:
+            detail_blocks.add(section, cohort, payload)
+        else:
+            sections[section].append(json.loads(payload))
+    if detail_blocks is not None:
+        detail_blocks.flush()
+        data['detail_index'] = detail_blocks.index
+        data['_detail_blocks'] = detail_blocks
+    return data
+
+
+class _DetailBlocks:
+    """Записать сжатые блоки и индекс траекторий для офлайн-отчёта."""
+
+    def __init__(self):
+        self.file = SpooledTemporaryFile(max_size=8_000_000)
+        self.index = {}
+        self.number = 0
+        self.rows = bytearray()
+        self.cohort = None
+
+    def add(self, section, cohort, payload):
+        record = f'["{section}",{payload}]'.encode('utf-8')
+        if self.rows and len(self.rows) + len(record) > DETAIL_BLOCK_BYTES:
+            self.flush()
+        if cohort != self.cohort:
+            self.cohort = cohort
+            self.key = json.dumps(json.loads(cohort), separators=(',', ':'), ensure_ascii=False)
+        bounds = self.index.setdefault(self.key, [self.number, self.number])
+        bounds[1] = self.number
+        if self.rows:
+            self.rows.extend(b',')
+        self.rows.extend(record)
+
+    def flush(self):
+        if not self.rows:
+            return
+        encoded = b64encode(gzip.compress(b'[' + self.rows + b']', mtime=0))
+        self.file.write(f'<script type="application/octet-stream" id="portfolio-detail-{self.number}">'.encode('ascii'))
+        self.file.write(encoded)
+        self.file.write(b'</script>\n')
+        self.number += 1
+        self.rows.clear()
 
 
 def _next_month(month):
@@ -120,18 +182,29 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
             cursor.execute(year_sql, {
                 'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START, 'period_end': period_end,
             })
-            data = cursor.fetchone()[0]
-            progress(f'Годовой расчёт завершён за {(perf_counter() - annual_started) / 60:.1f} мин')
+        progress(f'Годовой расчёт завершён за {(perf_counter() - annual_started) / 60:.1f} мин · выгрузка детализации')
+        details = _DetailBlocks()
+        try:
+            with connection.cursor(name='portfolio_export_rows') as cursor:
+                cursor.itersize = 128
+                cursor.execute(EXPORT_SQL)
+                data = _read_report_rows(cursor, details)
+            _check_balance(data, last.year)
+        except BaseException:
+            details.file.close()
+            raise
+        progress(f'Выгружено блоков детализации · {details.number:,}')
     data.update(through=through, monthly=metrics,
                 tenure_history_from=TENURE_START.strftime('%Y-%m'), missing_tenure_months=missing_tenure_months)
-    _check_balance(data, last.year)
     return data
 
 
 def write_report(data, path=ROOT / 'output/portfolio.html'):
     """Подставить агрегаты в тот же отчёт, на котором согласован эскиз."""
     fragment = TEMPLATE.read_text(encoding='utf-8')
-    payload = json.dumps(data, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
+    details = data.get('_detail_blocks')
+    main = {key: value for key, value in data.items() if key != '_detail_blocks'}
+    payload = json.dumps(main, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
     payload_bytes = payload.encode('utf-8')
     data_tag = '<script type="application/json" id="portfolio-year-data">'
     if len(payload_bytes) >= REPORT_COMPRESSION_THRESHOLD:
@@ -139,16 +212,28 @@ def write_report(data, path=ROOT / 'output/portfolio.html'):
         if len(compressed) < len(payload_bytes):
             payload = compressed.decode('ascii')
             data_tag = '<script type="application/octet-stream" id="portfolio-year-data" data-compression="gzip">'
-    fragment = re.sub(r'<script type="application/json" id="portfolio-year-data">.*?</script>',
-                      lambda match: data_tag + payload + '</script>', fragment, count=1, flags=re.S)
-    document = '''<!doctype html>
+    before, after = re.split(r'<script type="application/json" id="portfolio-year-data">.*?</script>',
+                             fragment, maxsplit=1, flags=re.S)
+    header = '''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Зарплатный портфель</title>
 <style>
 body { background: #f6f8fc; margin: 1.55rem auto 2.4rem; padding: 0 clamp(.8rem, 2.6vw, 2.2rem); max-width: 96rem; }
 .text-small { font-size: .85em; } .tabular-nums { font-variant-numeric: tabular-nums; }
-</style></head><body>''' + fragment + '</body></html>'
+</style></head><body>'''
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(document, encoding='utf-8')
+    with NamedTemporaryFile(dir=path.parent, delete=False) as output:
+        temporary_path = Path(output.name)
+        try:
+            for part in (header, before, data_tag, payload, '</script>\n'):
+                output.write(part.encode('utf-8'))
+            if details is not None:
+                details.file.seek(0)
+                copyfileobj(details.file, output)
+            output.write((after + '</body></html>').encode('utf-8'))
+            output.close()
+            temporary_path.replace(path)
+        finally:
+            temporary_path.unlink(missing_ok=True)
     return path
