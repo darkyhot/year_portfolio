@@ -1,6 +1,6 @@
 create temp table portfolio_annual on commit drop as
 with totals as (
-    select epk_id, extract(year from month_start)::int as year, count(*) as active_months,
+    select epk_id, year, count(*) as active_months,
         min(extract(month from month_start))::int as first_month,
         max(extract(month from month_start))::int as last_active_month,
         bit_or(1 << (extract(month from month_start)::int - 1)) as payment_months,
@@ -11,10 +11,24 @@ with totals as (
         bool_or(self_89) as self_89, bool_or(other_code) as other_code,
         bool_or(self_outside_university) as self_outside_university,
         bool_or(other_outside_university) as other_outside_university,
-        sum(portfolio_amt) as portfolio_amt, sum(gph_amt) as gph_amt
-    from portfolio_rows
-    where epk_id is not null and month_start >= %(report_start)s
-    group by epk_id, extract(year from month_start)
+        sum(portfolio_amt) as portfolio_amt, sum(gph_amt) as gph_amt,
+        -- Третий ИНН виден в одном месяце или среди месячных границ между минимумом и максимумом года.
+        case
+            when min(min_payer) is null then 0
+            when min(min_payer) = max(max_payer) then 128
+            when bool_or(three_payers or min_payer not in (year_min_payer, year_max_payer)
+                                     or max_payer not in (year_min_payer, year_max_payer)) then 512
+            else 256
+        end as payer_mask
+    from (
+        select p.*, extract(year from month_start)::int as year,
+            min(min_payer) over payer_year as year_min_payer,
+            max(max_payer) over payer_year as year_max_payer
+        from portfolio_rows p
+        where epk_id is not null and month_start >= %(report_start)s
+        window payer_year as (partition by epk_id, extract(year from month_start)::int)
+    ) months
+    group by epk_id, year
 ), tenure_inputs as (
     select epk_id, year, active_months from totals
     union all
@@ -56,7 +70,8 @@ with totals as (
         else 'standard'
     end as recipient_type,
     case
-        when h.active_months >= 8 then 'stable'
+        when h.active_months >= 10 then 'stable_10_plus'
+        when h.active_months >= 8 then 'stable_8_9'
         when year = first_year and last_active_month = period_end_month
             and h.active_months <= 2 and first_month >= period_end_month - 1 then 'new_active_short'
         when year = first_year and last_active_month = period_end_month
@@ -67,6 +82,7 @@ with totals as (
     end as time_category,
     -- Биты: 1 — ГПХ, 2 — стаж 1+, 4 — стаж 2+, 8 — регулярность,
     -- 16 — Красная таблица, 32 — Вахтовик, 64 — Красная таблица пересечение.
+    -- 128, 256, 512 — один, два или три и более ИНН соответственно.
     (case when gph_amt * 5 > portfolio_amt * 4 then 1 else 0 end
         + case when tenure_one then 2 else 0 end
         + case when tenure_one and eligible_two_years_ago then 4 else 0 end
@@ -119,7 +135,7 @@ with totals as (
         and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months
 )
 select g.epk_id, g.year, g.category, g.time_category, g.first_year,
-    g.quality_mask + coalesce(red.red_mask, 0)
+    g.quality_mask + g.payer_mask + coalesce(red.red_mask, 0)
         + case when shift_patterns.payment_months is not null then 32 else 0 end as quality_mask,
     g.payment_org, g.period_end_month,
     case
@@ -158,11 +174,12 @@ with employer_profiles as (
     from profile_counts
     group by year, category, first_year, first_category, category_2025
 ), employers_by_filter as (
-    select year, category, first_year, first_category, category_2025, payment_org, filter.mask,
+    select year, category, first_year, first_category, category_2025, payment_org, filter.mask | payers.mask as mask,
         sum(people)::bigint as people
     from employer_profiles
     join generate_series(0, 127) as filter(mask) on (quality_mask & filter.mask) = filter.mask
-    group by year, category, first_year, first_category, category_2025, payment_org, filter.mask
+    join (values (0), (128), (256), (512)) as payers(mask) on (quality_mask & payers.mask) = payers.mask
+    group by year, category, first_year, first_category, category_2025, payment_org, filter.mask | payers.mask
 ), structure_counts as (
     select year, category, first_year, first_category, category_2025, mask, segment_name, industry_name,
         sum(people)::bigint as people, count(payment_org) as companies

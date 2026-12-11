@@ -23,9 +23,9 @@ with org_flags as (
         union all
         select org, false, false, true from portfolio_orgs where military
         union all
-        select U&"\0069nn"::bigint, group_id in (4, 5), group_id = 7, false
+        select U&"\0069nn"::bigint, group_id in (3, 4, 5, 6), group_id = 7, false
         from {schema}.uzp_dim_type_inn_np_nfl
-        where group_id in (4, 5, 7)
+        where group_id in (3, 4, 5, 6, 7)
     ) sources
     group by org
 ), org_totals as (
@@ -114,6 +114,9 @@ select epk_id, report_dt,
     bool_or(other_outside_university) as other_outside_university,
     bool_or(tik_cik) as tik_cik,
     bool_or(non_tik_cik) as non_tik_cik,
+    min(org) as min_payer,
+    max(org) as max_payer,
+    count(org) >= 3 as three_payers,
     (array_agg(org order by portfolio_amt desc, org) filter (where org is not null))[1] as payment_org,
     sum(portfolio_amt) as portfolio_amt,
     sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt

@@ -173,12 +173,40 @@ values
 
 EDGE_EDUCATION = r'''
 insert into uzp_dim_type_inn_np_nfl values
-    ('9104', 4), ('9105', 5), ('9107', 4), ('9107', 5), ('9107', 5), ('9108', 8);
+    ('9103', 3), ('9104', 4), ('9105', 5), ('9107', 4), ('9107', 5), ('9107', 5), ('9108', 8), ('9109', 6);
 insert into uzp_dim_education_organization values ('9106');
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
 values ('2024-04-01', 901, 1, 4000, '9104'), ('2024-04-01', 902, 1, 4000, '9105'),
        ('2024-04-01', 903, 1, 200, '9106'), ('2024-04-01', 904, 1, 4000, '9107'),
-       ('2024-04-01', 905, 1, 200, '9104'), ('2024-04-01', 906, 1, 4000, '9108');
+       ('2024-04-01', 905, 1, 200, '9104'), ('2024-04-01', 906, 1, 4000, '9108'),
+       ('2024-04-01', 907, 1, 4000, '9103'), ('2024-04-01', 908, 1, 4000, '9109');
+'''
+
+
+EDGE_PAYER_COUNTS = r'''
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select make_date(2025, month, 1), epk, 1, 4500, org
+from (values
+    (921, '555', array[1,2,3,4,5,6,7,8]),
+    (922, '555', array[1,2,3,4,5]),
+    (922, '666', array[6,7,8,9,10]),
+    (923, '555', array[4]),
+    (923, '666', array[4]),
+    (923, '777', array[4]),
+    (924, '555', array[1]),
+    (924, '666', array[4]),
+    (924, '777', array[7]),
+    (926, '555', array[4]),
+    (927, '555', array[1,2,3,4,5,6,7,8,9])
+) schedules(epk, org, months)
+cross join lateral unnest(months) as active(month);
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn, sys_gosb_id, agrmnt_num)
+values ('2025-01-01', 921, 1, 4500, '0555', 42, 'Договор'),
+       ('2025-01-01', 921, 1, 1000, '777', 42, 'Договор'),
+       ('2025-01-01', 925, 1, 4500, '0', 42, 'Единичное платежное поручение'),
+       ('2025-04-01', 926, 1, 4500, '0', 42, 'Единичное платежное поручение'),
+       ('2026-04-01', 921, 1, 4500, '666', 42, 'Договор');
 '''
 
 
@@ -392,7 +420,9 @@ select make_date(activity.year, month.number, 1), p.path_id * 100000 + client.nu
          else 1200000 end,
     case when activity.name in ('tik_cik', 'university_tik_cik') and code.number = 1 then '333'
         when code.number = 2 then (1001 + ((p.path_id * 37 + client.number / 12) % 40))::text
-        else (1041 + ((p.path_id * 37 + client.number / 12 + activity.year * 53) % 280))::text end
+        else (1041 + ((p.path_id * 37 + client.number / 12 + activity.year * 53
+            + case when client.number % 10 = 0 then month.number % 3
+                   when client.number % 5 = 0 then month.number % 2 else 0 end) % 280))::text end
 from paths p
 cross join lateral (values
     (2022, case when p.path_id in (1, 2, 4, 6, 8, 30, 32, 33) then p.year_2024 end),
@@ -459,7 +489,7 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
             select json_agg(json_build_array(epk_id, year, category, quality_mask, payment_band))
             from portfolio_annual
             where epk_id in (101, 102, 109, 700) or epk_id between 113 and 140
-                or epk_id between 600 and 630 or epk_id between 801 and 811 or epk_id between 901 and 917
+                or epk_id between 600 and 630 or epk_id between 801 and 811 or epk_id between 901 and 927
         ;''')
     commands.append('rollback;')
     result = subprocess.run([*psql, '-qXAt', '-v', 'ON_ERROR_STOP=1'], input='\n'.join(commands),
@@ -470,6 +500,7 @@ def run_sql(psql, extra_payroll='', verify_clients=False, *, last_month=date(202
 
 
 def check_company_structure(data):
+    filters = [quality | payers for quality in range(128) for payers in (0, 128, 256, 512)]
     actual = {}
     org_counts = {}
     for year, category, first_year, first_category, category_2025, selected, structure in data['company_structure']:
@@ -488,7 +519,7 @@ def check_company_structure(data):
     assert ranked_counts == {key: min(count, 10) for key, count in org_counts.items() if count}
     expected = {}
     for year, category, first_year, first_category, _, category_2025, profile in data['cells']:
-        for selected in range(128):
+        for selected in filters:
             people = sum(count for mask, count in profile if mask & selected == selected)
             if people:
                 expected[year, category, first_year, first_category, category_2025, selected] = people
@@ -581,23 +612,34 @@ def main():
     assert {(epk, category, band) for epk, _, category, _, band in json.loads(education[-1]) if epk >= 901} == {
         (901, 'rare:university', '2500'), (902, 'rare:university', '2500'), (903, 'rare:standard', '0'),
         (904, 'rare:university', '2500'), (906, 'rare:standard', '2500'),
+        (907, 'rare:university', '2500'), (908, 'rare:university', '2500'),
     }
     april_before = lines[archive_months + 3].split('|')
     april_after = education[archive_months + 3].split('|')
-    assert int(april_after[2]) - int(april_before[2]) == 5
-    assert int(april_after[3]) - int(april_before[3]) == 16200
+    assert int(april_after[2]) - int(april_before[2]) == 7
+    assert int(april_after[3]) - int(april_before[3]) == 24200
+    payer_results = run_sql(args.psql, EDGE_PAYER_COUNTS, verify_clients=True)
+    assert {(epk, year, category, mask & (128 | 256 | 512))
+            for epk, year, category, mask, _ in json.loads(payer_results[-1]) if epk >= 921} == {
+        (921, 2025, 'stable_8_9:standard', 128), (921, 2026, 'rare:standard', 128),
+        (922, 2025, 'stable_10_plus:standard', 256),
+        (923, 2025, 'rare:standard', 512), (924, 2025, 'other:standard', 512),
+        (925, 2025, 'rare:standard', 0), (926, 2025, 'rare:standard', 128),
+        (927, 2025, 'stable_8_9:standard', 128),
+    }
+    check_company_structure(json.loads(payer_results[-2]))
     timing = run_sql(args.psql, EDGE_RECIPIENT_TIMING, verify_clients=True)
     assert {(epk, year, category) for epk, year, category, _, _ in json.loads(timing[-1]) if epk >= 911} == {
-        (911, 2025, 'stable:self_8788'), (912, 2025, 'new_active_short:self_89'),
+        (911, 2025, 'stable_8_9:self_8788'), (912, 2025, 'new_active_short:self_89'),
         (913, 2025, 'new_active_long:self_89'), (914, 2025, 'rare:university'),
-        (915, 2025, 'other:university'), (916, 2024, 'stable:self_89'),
+        (915, 2025, 'other:university'), (916, 2024, 'stable_8_9:self_89'),
         (916, 2025, 'rare:standard'), (917, 2026, 'undetermined:university'),
     }
     timing_data = json.loads(timing[-2])
     _check_balance(timing_data, 2026)
     check_company_structure(timing_data)
     check_client_structure(timing_data)
-    assert any(row[:6] == [2025, 'rare:standard', 2024, 'stable:self_89', 1, 'rare:standard']
+    assert any(row[:6] == [2025, 'rare:standard', 2024, 'stable_8_9:self_89', 1, 'rare:standard']
                for row in timing_data['cells'])
     assert all(category is None or ':' not in category for _, previous, current, _ in timing_data['changes']
                for category in (previous, current))
@@ -609,10 +651,11 @@ def main():
     assert [int(company[0]) for company in rankings[0]] == list(range(8201, 8211))
     assert rankings[1] == [[str(8200 + number), f'Компания {number}', number] for number in range(12, 2, -1)]
     assert rankings[64] == rankings[65] == rankings[1]
+    assert rankings[129] == rankings[1]
     demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
     check_client_structure(demographic_cases)
     rare_demographics = {
-        (mask, attribute, value): people
+        (mask & 127, attribute, value): people
         for year, category, first_year, _, _, rows in demographic_cases['client_structure']
         if (year, category, first_year) == (2026, 'rare:standard', 2026)
         for mask, attribute, value, people in rows
@@ -623,14 +666,14 @@ def main():
     assert {key: count for key, count in rare_demographics.items() if key[1] == 'citizenship' and key[2]} == {
         (0, 'citizenship', 'Россия'): 6, (1, 'citizenship', 'Казахстан'): 1,
     }
-    assert any((0, 'age', '20', 1) in map(tuple, rows)
+    assert any([128, 'age', '20', 1] in rows
                for year, category, first_year, _, _, rows in demographic_cases['client_structure']
                if (year, category, first_year) == (2024, 'rare:standard', 2024))
     october = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS, last_month=date(2026, 10, 1))[-1])
     october_rare = next(rows for year, category, first_year, _, _, rows in october['client_structure']
                         if (year, category, first_year) == (2026, 'rare:standard', 2026))
-    assert [1, 'age', '15', 1] in october_rare
-    assert [1, 'age', '20', 1] not in october_rare
+    assert [129, 'age', '15', 1] in october_rare
+    assert [129, 'age', '20', 1] not in october_rare
     payment_results = run_sql(args.psql, EDGE_PAYMENT_BANDS, verify_clients=True)
     check_client_structure(json.loads(payment_results[-2]))
     payment_bands = {epk: band for epk, _, _, _, band in json.loads(payment_results[-1]) if epk >= 600}
@@ -643,23 +686,23 @@ def main():
         (2024, 'rare:self_8788', 2024, 'rare:self_8788'),
         (2024, 'rare:university_self_employed', 2024, 'rare:university_self_employed'),
         (2024, 'new_active_long:standard', 2024, 'new_active_long:standard'),
-        (2025, 'rare:standard', 2024, 'stable:standard'),
+        (2025, 'rare:standard', 2024, 'stable_8_9:standard'),
         (2025, 'new_active_short:standard', 2025, 'new_active_short:standard'),
         (2025, 'other:standard', 2025, 'other:standard'),
-        (2026, 'stable:standard', 2024, 'rare:university'),
-        (2026, 'stable:standard', 2024, 'stable:standard'),
+        (2026, 'stable_8_9:standard', 2024, 'rare:university'),
+        (2026, 'stable_8_9:standard', 2024, 'stable_8_9:standard'),
         (2026, 'undetermined:standard', 2026, 'undetermined:standard'),
     }
     assert expected <= {tuple(row[:4]) for row in data['cells']}, data['cells']
     transitions = {tuple(row[:6]) for row in data['cells']}
-    assert (2025, 'rare:standard', 2024, 'stable:standard', 1, 'rare:standard') in transitions
-    assert (2026, 'stable:standard', 2024, 'stable:standard', 1, 'rare:standard') in transitions
-    assert (2026, 'stable:standard', 2024, 'rare:university', 1, None) in transitions
+    assert (2025, 'rare:standard', 2024, 'stable_8_9:standard', 1, 'rare:standard') in transitions
+    assert (2026, 'stable_8_9:standard', 2024, 'stable_8_9:standard', 1, 'rare:standard') in transitions
+    assert (2026, 'stable_8_9:standard', 2024, 'rare:university', 1, None) in transitions
     expectations = {
-        (113, 2026, 'stable:tik_cik', 8), (114, 2026, 'stable:standard', 8), (115, 2026, 'stable:tik_cik', 8),
-        (116, 2026, 'rare:university_tik_cik', 0), (117, 2026, 'stable:standard', 8),
-        (118, 2026, 'stable:university', 0), (119, 2026, 'stable:university', 0),
-        (120, 2024, 'stable:standard', 14), (120, 2025, 'stable:standard', 6), (120, 2026, 'rare:standard', 7),
+        (113, 2026, 'stable_8_9:tik_cik', 8), (114, 2026, 'stable_8_9:standard', 8), (115, 2026, 'stable_8_9:tik_cik', 8),
+        (116, 2026, 'rare:university_tik_cik', 0), (117, 2026, 'stable_10_plus:standard', 8),
+        (118, 2026, 'stable_8_9:university', 0), (119, 2026, 'stable_8_9:university', 0),
+        (120, 2024, 'stable_8_9:standard', 14), (120, 2025, 'stable_8_9:standard', 6), (120, 2026, 'rare:standard', 7),
         (121, 2026, 'new_active_short:standard', 0), (122, 2026, 'new_active_short:standard', 1),
         (123, 2026, 'new_active_long:standard', 0), (124, 2026, 'rare:standard', 0), (125, 2026, 'undetermined:university', 0),
         (126, 2026, 'undetermined:standard', 8),
@@ -667,7 +710,7 @@ def main():
         (109, 2024, 'other:standard', 0), (130, 2026, 'rare:standard', 0), (131, 2026, 'new_active_short:standard', 0),
         (132, 2026, 'new_active_long:standard', 0), (133, 2026, 'other:standard', 0), (134, 2025, 'other:standard', 0),
         (135, 2024, 'new_active_long:standard', 0), (136, 2025, 'rare:standard', 0),
-        (137, 2026, 'stable:university', 8), (138, 2026, 'stable:standard', 8),
+        (137, 2026, 'stable_8_9:university', 8), (138, 2026, 'stable_8_9:standard', 8),
         (139, 2026, 'rare:university', 0), (140, 2026, 'rare:standard', 0),
     }
     clients = {(epk, year, category, mask & 31) for epk, year, category, mask, _ in json.loads(lines[-1])}
