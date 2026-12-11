@@ -1,10 +1,30 @@
+-- Календарей за 12 месяцев не больше 4096. Ищем два цикла один раз для каждого календаря.
+create temp table portfolio_shift_patterns on commit drop as
+with shift_cycles as (
+    select 2 * cycle_length as months, bit_or(1 << month_index) as payment_months
+    from generate_series(2, 6) as cycle(cycle_length)
+    join generate_series(1, 5) as paid(paid_months) on paid_months < cycle_length
+    join generate_series(0, 5) as offset_in_cycle(phase) on phase < cycle_length
+    join generate_series(0, 11) as calendar(month_index) on month_index < 2 * cycle_length
+    where mod(month_index + phase, cycle_length) < paid_months
+    group by cycle_length, paid_months, phase
+)
+select distinct closed_months, calendar.payment_months
+from generate_series(4, 12) as report(closed_months)
+join generate_series(1, 4095) as calendar(payment_months) on calendar.payment_months < (1 << closed_months)
+join shift_cycles as cycles on cycles.months <= closed_months
+join generate_series(0, 8) as positions(start_month) on start_month + cycles.months <= closed_months
+    and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months;
+
+analyze portfolio_shift_patterns;
+
 create temp table portfolio_annual on commit drop as
 with totals as (
     select epk_id, year, count(*) as active_months,
         min(extract(month from month_start))::int as first_month,
         max(extract(month from month_start))::int as last_active_month,
         bit_or(1 << (extract(month from month_start)::int - 1)) as payment_months,
-        (array_agg(payment_org order by report_dt desc))[1] as payment_org,
+        (array_agg(payment_orgs[1] order by report_dt desc))[1] as payment_org,
         bool_or(university) and count(*) filter (where non_university) < 8 as is_university,
         bool_or(tik_cik) and count(*) filter (where non_tik_cik) < 8 as is_tik_cik,
         bool_or(self_8788) as self_8788,
@@ -117,22 +137,6 @@ with totals as (
     ) red_flags
     where red_mask <> 0
     group by extract(year from report_dt), epk_id
-), shift_cycles as (
-    select 2 * cycle_length as months, bit_or(1 << month_index) as payment_months
-    from generate_series(2, 6) as cycle(cycle_length)
-    join generate_series(1, 5) as paid(paid_months) on paid_months < cycle_length
-    join generate_series(0, 5) as offset_in_cycle(phase) on phase < cycle_length
-    join generate_series(0, 11) as calendar(month_index) on month_index < 2 * cycle_length
-    where mod(month_index + phase, cycle_length) < paid_months
-    group by cycle_length, paid_months, phase
-), shift_patterns as (
-    -- Календарей за 12 месяцев не больше 4096. Ищем два цикла один раз для каждого календаря.
-    select distinct closed_months, calendar.payment_months
-    from generate_series(4, 12) as report(closed_months)
-    join generate_series(1, 4095) as calendar(payment_months) on calendar.payment_months < (1 << closed_months)
-    join shift_cycles as cycles on cycles.months <= closed_months
-    join generate_series(0, 8) as positions(start_month) on start_month + cycles.months <= closed_months
-        and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months
 )
 select g.epk_id, g.year, g.category, g.time_category, g.first_year,
     g.quality_mask + g.payer_mask + coalesce(red.red_mask, 0)
@@ -154,7 +158,7 @@ select g.epk_id, g.year, g.category, g.time_category, g.first_year,
     end as category_2025
 from categories g
 left join red_table red on red.epk_id = g.epk_id and red.year = g.year
-left join shift_patterns on shift_patterns.closed_months = g.period_end_month
+left join portfolio_shift_patterns shift_patterns on shift_patterns.closed_months = g.period_end_month
     and shift_patterns.payment_months = g.payment_months
 window w as (partition by g.epk_id order by g.year);
 
@@ -246,6 +250,50 @@ with employer_profiles as (
             order by quality_mask, attribute, value) as structure
     from attribute_counts
     group by year, category, first_year, first_category, category_2025
+), client_payer_years as (
+    select p.epk_id, extract(year from p.month_start)::int as year, payer.org,
+        count(*) as active_months,
+        bit_or(1 << (extract(month from p.month_start)::int - 1)) as payment_months,
+        bool_or(p.min_payer <> p.max_payer) as paid_elsewhere
+    from portfolio_rows p
+    cross join lateral unnest(p.payment_orgs) payer(org)
+    where p.month_start >= %(report_start)s and p.epk_id is not null
+    group by p.epk_id, extract(year from p.month_start)::int, payer.org
+), payer_counts as (
+    select p.year, p.org, count(*) as recipients,
+        count(*) filter (where p.active_months <= 2) as short_recipients,
+        count(*) filter (where p.active_months <= 2 and p.paid_elsewhere) as short_paid_elsewhere,
+        count(*) filter (where shifts.payment_months is not null) as shift_recipients
+    from client_payer_years p
+    left join portfolio_shift_patterns shifts
+        on shifts.closed_months = case when p.year = %(last_year)s then %(last_month)s else 12 end
+        and shifts.payment_months = p.payment_months
+    group by p.year, p.org
+), company_profiles as (
+    select p.year, p.org, p.recipients, m.mode, m.matched,
+        case when m.mode = 'short' then p.short_paid_elsewhere else 0 end as paid_elsewhere,
+        m.matched::numeric(60, 40) / p.recipients as ratio,
+        case when f.university then 'university' when f.tik_cik then 'tik_cik' else 'standard' end as company_type,
+        case when not coalesce(f.university or f.tik_cik, false) then o.segment_name end as segment,
+        case when not coalesce(f.university or f.tik_cik, false) then o.industry_name end as industry
+    from payer_counts p
+    cross join lateral (values ('short', p.short_recipients), ('shift', p.shift_recipients)) m(mode, matched)
+    left join portfolio_orgs o on o.org = p.org
+    left join portfolio_org_flags f on f.org = p.org
+    where m.matched > p.recipients / 2
+), profile_ranked as (
+    -- Любой фильтр по сегменту и отрасли выбирает целые группы. Достаточно первых 10 из каждой.
+    select p.*, count(*) over bucket as company_count,
+        row_number() over (bucket order by matched desc, ratio desc, org) as position
+    from company_profiles p
+    window bucket as (partition by year, mode, company_type, segment, industry)
+), profile_companies as (
+    select ids.org, row_number() over (order by ids.org) - 1 as company_index,
+        coalesce(o.inn, ids.org::text) as identifier, o.company_name, o.segment_name, o.industry_name,
+        case when f.university then 'university' when f.tik_cik then 'tik_cik' else 'standard' end as company_type
+    from (select distinct org from profile_ranked where position <= 10) ids
+    left join portfolio_orgs o on o.org = ids.org
+    left join portfolio_org_flags f on f.org = ids.org
 ), changes as (
     select a.year + 1 as year, a.time_category as from_category, b.time_category as to_category, count(*) as people
     from portfolio_annual a
@@ -269,5 +317,15 @@ select json_build_object(
     'top_companies', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, mask, companies)
         order by year, category, first_year, first_category, category_2025, mask) from top_companies), '[]'::json),
     'client_structure', coalesce((select json_agg(json_build_array(year, category, first_year, first_category, category_2025, structure)
-        order by year, category, first_year, first_category, category_2025) from client_structure), '[]'::json)
+        order by year, category, first_year, first_category, category_2025) from client_structure), '[]'::json),
+    'company_profiles', json_build_object(
+        'companies', coalesce((select json_agg(json_build_array(identifier, company_name, company_type, segment_name, industry_name)
+            order by company_index) from profile_companies), '[]'::json),
+        'counts', coalesce((select json_agg(json_build_array(p.year, p.mode, c.company_index, p.recipients,
+                p.matched, p.paid_elsewhere) order by p.year, p.mode, p.matched desc, p.ratio desc, p.org)
+            from profile_ranked p join profile_companies c on c.org = p.org where p.position <= 10), '[]'::json),
+        'totals', coalesce((select json_agg(json_build_array(year, mode, company_type, segment, industry, company_count)
+                order by year, mode, company_type, segment, industry)
+            from profile_ranked where position = 1), '[]'::json)
+    )
 );

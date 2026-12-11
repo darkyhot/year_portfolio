@@ -13,22 +13,24 @@ group by U&"\0069nn"::bigint;
 
 analyze portfolio_orgs;
 
+create temp table portfolio_org_flags on commit drop as
+select org, bool_or(university) as university, bool_or(tik_cik) as tik_cik, bool_or(exempt) as exempt
+from (
+    select U&"\0069nn"::bigint as org, false as university, false as tik_cik, true as exempt
+    from {schema}.uzp_dim_education_organization
+    union all
+    select org, false, false, true from portfolio_orgs where military
+    union all
+    select U&"\0069nn"::bigint, group_id in (3, 4, 5, 6), group_id = 7, false
+    from {schema}.uzp_dim_type_inn_np_nfl
+    where group_id in (3, 4, 5, 6, 7)
+) sources
+group by org;
+
+analyze portfolio_org_flags;
+
 create temp table portfolio_rows on commit drop as
-with org_flags as (
-    select org, bool_or(university) as university, bool_or(tik_cik) as tik_cik,
-        bool_or(exempt) as exempt
-    from (
-        select U&"\0069nn"::bigint as org, false as university, false as tik_cik, true as exempt
-        from {schema}.uzp_dim_education_organization
-        union all
-        select org, false, false, true from portfolio_orgs where military
-        union all
-        select U&"\0069nn"::bigint, group_id in (3, 4, 5, 6), group_id = 7, false
-        from {schema}.uzp_dim_type_inn_np_nfl
-        where group_id in (3, 4, 5, 6, 7)
-    ) sources
-    group by org
-), org_totals as (
+with org_totals as (
     select epk_id, report_dt, gosb, org,
         sum(amt) filter (where relevant and is_portfolio_enrollment) as portfolio_net,
         sum(amt) filter (where relevant and is_fot_enrollment) as fot_net,
@@ -72,7 +74,7 @@ with org_flags as (
         coalesce(s.university, false) as university,
         coalesce(s.tik_cik, false) as tik_cik
     from org_totals q
-    left join org_flags s on s.org = q.org::bigint
+    left join portfolio_org_flags s on s.org = q.org::bigint
 ), qualified as (
     select epk_id, report_dt, report_period, org::bigint as org, university, tik_cik,
         take_portfolio and self_8788 as self_8788, take_portfolio and self_89 as self_89,
@@ -117,7 +119,7 @@ select epk_id, report_dt,
     min(org) as min_payer,
     max(org) as max_payer,
     count(org) >= 3 as three_payers,
-    (array_agg(org order by portfolio_amt desc, org) filter (where org is not null))[1] as payment_org,
+    array_agg(org order by portfolio_amt desc, org) filter (where org is not null) as payment_orgs,
     sum(portfolio_amt) as portfolio_amt,
     sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt
 from by_org

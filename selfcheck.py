@@ -3,7 +3,9 @@
 import argparse
 import gzip
 from base64 import b64decode
+from collections import Counter
 from datetime import date
+from fractions import Fraction
 import json
 import re
 import subprocess
@@ -224,6 +226,45 @@ insert into fl_prom_v2_ssa
 select date '2024-06-30', epk_id, amt, 0
 from mis_data_payroll_m
 where epk_id between 10101 and 11229 and enrollment_type = 49;
+'''
+
+
+EDGE_COMPANY_PROFILES = r'''
+insert into uzp_data_epk_consolidation values
+    ('09701', null, 'Малый бизнес', 'Торговля', 'Компания А'),
+    ('9702', null, 'Крупный бизнес', 'Услуги', 'Компания Б'),
+    ('9703', null, 'Крупный бизнес', 'Производство', 'Компания В');
+insert into uzp_dim_type_inn_np_nfl values ('9705', 6), ('9705', 7), ('9706', 7);
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select make_date(2026, month, 1), epk, code, 4500, org
+from (values
+    (97101, '9701', 1, array[1,2]),
+    (97101, '9702', 1, array[1,2,3,4,5,6,7,8,9,10]),
+    (97102, '9701', 1, array[1,2]),
+    (97102, '9702', 1, array[3,4,5,6,7,8,9,10,11,12]),
+    (97103, '9701', 1, array[3]),
+    (97103, '9702', 3, array[3]),
+    (97104, '9701', 1, array[1,2,3]),
+    (97105, '9701', 1, array[1,2,3,4,5,6,7,8]),
+    (97301, '9703', 1, array[1,2,3,7,8,9]),
+    (97301, '9702', 1, array[1,2,3,4,5,6,7,8,9,10,11,12]),
+    (97302, '9703', 1, array[1,2,4,5,7,8,10,11]),
+    (97303, '9703', 1, array[1,2,3,4,5,8,9,10,11,12]),
+    (97401, '9704', 1, array[5,6]),
+    (97402, '9704', 1, array[5,6,7]),
+    (97501, '9705', 1, array[5,6]),
+    (97601, '9706', 1, array[5]),
+    (97701, '9707', 1, array[5]),
+    (97702, '9707', 1, array[5,6,7]),
+    (97703, '9707', 1, array[5,6,12])
+) schedules(epk, org, code, months)
+cross join lateral unnest(months) as active(month);
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn, sys_tb_id, sys_gosb_id)
+values ('2026-03-01', 97103, 1, 4500, '09701', 41, 12);
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn, agrmnt_num)
+values ('2026-03-01', 97103, 1, 4500, '0', 'Единичное платежное поручение');
 '''
 
 
@@ -526,6 +567,40 @@ def check_company_structure(data):
     assert actual == expected
 
 
+def check_company_profiles(data):
+    profile = data['company_profiles']
+    keys = set()
+    sizes = Counter()
+    groups = {}
+    for year, mode, index, total, matched, parallel in profile['counts']:
+        assert 0 <= parallel <= matched <= total and 2 * matched > total
+        assert mode == 'short' or mode == 'shift' and not parallel
+        assert (year, mode, index) not in keys
+        keys.add((year, mode, index))
+        _, _, company_type, segment, industry = profile['companies'][index]
+        if company_type != 'standard':
+            segment = industry = None
+        sizes[year, mode, company_type, segment, industry] += 1
+        groups.setdefault((year, mode), []).append((-matched, -Fraction(matched, total), index))
+    assert all(entries == sorted(entries) for entries in groups.values())
+    assert sizes == {tuple(row[:-1]): min(10, row[-1]) for row in profile['totals']}
+    assert {index for _, _, index in keys} == set(range(len(profile['companies'])))
+    assert len({int(identifier) for identifier, *_ in profile['companies']}) == len(profile['companies'])
+
+
+def profile_results(lines, year):
+    data = json.loads(lines[-1])
+    check_company_profiles(data)
+    profile = data['company_profiles']
+    results = {}
+    for row_year, mode, index, total, matched, parallel in profile['counts']:
+        identifier, _, company_type, _, _ = profile['companies'][index]
+        if row_year != year or not 9701 <= int(identifier) <= 9707:
+            continue
+        results[identifier, mode] = (company_type, total, matched, parallel)
+    return results
+
+
 def check_client_structure(data):
     expected = {
         (year, category, first_year, first_category, category_2025, mask): people
@@ -652,6 +727,26 @@ def main():
     assert rankings[1] == [[str(8200 + number), f'Компания {number}', number] for number in range(12, 2, -1)]
     assert rankings[64] == rankings[65] == rankings[1]
     assert rankings[129] == rankings[1]
+    check_company_profiles(ranking)
+    profile = ranking['company_profiles']
+    profile_ids = [int(profile['companies'][index][0]) for year, mode, index, *_ in profile['counts']
+                   if year == 2024 and mode == 'short' and 8201 <= int(profile['companies'][index][0]) <= 8212]
+    assert profile_ids == list(range(8201, 8211))
+    assert [2024, 'short', 'standard', 'Малый бизнес', 'Услуги', 12] in profile['totals']
+    profiles = run_sql(args.psql, EDGE_COMPANY_PROFILES, last_month=date(2026, 12, 1))
+    expected_profiles = {
+        ('09701', 'short'): ('standard', 5, 3, 1), ('9703', 'shift'): ('standard', 3, 2, 0),
+        ('9705', 'short'): ('university', 1, 1, 0), ('9706', 'short'): ('tik_cik', 1, 1, 0),
+    }
+    assert profile_results(profiles, 2026) == expected_profiles
+    profiles_november = run_sql(args.psql, EDGE_COMPANY_PROFILES)
+    expected_profiles.pop(('9703', 'shift'))
+    expected_profiles['9707', 'short'] = ('standard', 3, 2, 0)
+    november_profiles = profile_results(profiles_november, 2026)
+    assert november_profiles == expected_profiles
+    assert [key for key in november_profiles if key[0] in ('09701', '9707')] == [
+        ('09701', 'short'), ('9707', 'short'),
+    ]
     demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
     check_client_structure(demographic_cases)
     rare_demographics = {
@@ -727,13 +822,14 @@ def main():
             packed = write_report(report_data, Path(output) / 'compressed.html').read_text(encoding='utf-8')
         payload = re.search(r'data-compression="gzip">(.*?)</script>', packed)[1]
         assert json.loads(gzip.decompress(b64decode(payload))) == report_data
-    print('Проверены ФОТ, группы, баланс, структура клиентов, выплаты и фильтры, включая «Вахтовика».')
+    print('Проверены ФОТ, группы, баланс, детализация, фильтры и профиль компаний.')
     if args.report:
         lines = run_sql(args.psql, DEMO_PAYROLL)
         demo = json.loads(lines[-1])
         _check_balance(demo, 2026)
         check_company_structure(demo)
         check_client_structure(demo)
+        check_company_profiles(demo)
         print(write_report(dict(demo, through='2026-11', synthetic=True,
                                 tenure_history_from=TENURE_START.strftime('%Y-%m'), missing_tenure_months=[]), args.report))
 
