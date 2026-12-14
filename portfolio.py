@@ -123,6 +123,13 @@ def _check_balance(data, last_year):
             raise ValueError(f'Годовой баланс за {year} год не сходится')
 
 
+def _execute_statements(cursor, sql, params=None):
+    """Выполнять каждый SQL-оператор отдельным запросом."""
+    for statement in re.split(r';[ \t]*(?:\n|$)', sql):
+        if statement.strip():
+            cursor.execute(statement, params)
+
+
 def calculate(connection, through, progress=print, sql_timeout_min=120, *, schema, demographics_schema):
     """Загрузить весь период во временную таблицу и вернуть агрегаты."""
     last = date.fromisoformat(f'{through}-01')
@@ -154,7 +161,7 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
                     raise RuntimeError(f'В базе отсутствует {source}')
             progress(f'Загрузка во временную таблицу · {TENURE_START:%Y-%m} — {last:%Y-%m} · один запрос к ведомости')
             stage_started = perf_counter()
-            cursor.execute(stage_sql, {
+            _execute_statements(cursor, stage_sql, {
                 'tenure_start': TENURE_START, 'report_start': REPORT_START, 'period_end': period_end,
             })
             progress(f'Временная таблица готова за {(perf_counter() - stage_started) / 60:.1f} мин · проверяю покрытие месяцев')
@@ -179,14 +186,14 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
                 month = _next_month(month)
             progress('Загрузка гражданства и дат рождения во временную таблицу')
             demographics_started = perf_counter()
-            cursor.execute(demographics_sql)
+            _execute_statements(cursor, demographics_sql)
             progress(f'Витрина клиентов загружена за {(perf_counter() - demographics_started) / 60:.1f} мин')
             progress('Расчёт портфеля, переходов и детализации по временным таблицам')
             annual_started = perf_counter()
             for label, statement in zip(year_parts[1::2], year_parts[2::2]):
                 progress(f'  {label}…')
                 stage_started = perf_counter()
-                cursor.execute(statement, year_params)
+                _execute_statements(cursor, statement, year_params)
                 elapsed = perf_counter() - stage_started
                 duration = f'{elapsed / 60:.1f} мин' if elapsed >= 60 else f'{elapsed:.1f} с'
                 progress(f'  {label} · {duration}')
