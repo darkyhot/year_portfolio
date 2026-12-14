@@ -1,6 +1,11 @@
 -- @stage Годовые траектории и признаки клиентов
 -- Календарей за 12 месяцев не больше 4096. Ищем два цикла один раз для каждого календаря.
-create temp table portfolio_shift_patterns on commit drop as
+create temp table portfolio_shift_patterns (
+    closed_months integer,
+    payment_months integer
+) on commit drop;
+
+insert into portfolio_shift_patterns (closed_months, payment_months)
 with shift_cycles as (
     select 2 * cycle_length as months, bit_or(1 << month_index) as payment_months
     from generate_series(2, 6) as cycle(cycle_length)
@@ -20,7 +25,21 @@ where closed_months in (12, %(last_month)s);
 
 analyze portfolio_shift_patterns;
 
-create temp table portfolio_annual on commit drop as
+create temp table portfolio_annual (
+    epk_id bigint,
+    year integer,
+    category text,
+    time_category text,
+    first_year integer,
+    quality_mask integer,
+    payment_org bigint,
+    period_end_month integer,
+    payment_band text,
+    first_category text,
+    category_2025 text
+) on commit drop;
+
+insert into portfolio_annual (epk_id, year, category, time_category, first_year, quality_mask, payment_org, period_end_month, payment_band, first_category, category_2025)
 with totals as (
     select epk_id, year, count(*) as active_months,
         min(extract(month from month_start))::int as first_month,
@@ -174,7 +193,18 @@ create temp table portfolio_export (
     payload text
 ) on commit drop;
 
-create temp table portfolio_employer_profiles on commit drop as
+create temp table portfolio_employer_profiles (
+    payment_org bigint,
+    year integer,
+    category text,
+    first_year integer,
+    first_category text,
+    category_2025 text,
+    quality_mask integer,
+    people bigint
+) on commit drop;
+
+insert into portfolio_employer_profiles (payment_org, year, category, first_year, first_category, category_2025, quality_mask, people)
 select payment_org, year, category, first_year, first_category, category_2025, quality_mask, count(*) as people
 from portfolio_annual
 group by payment_org, year, category, first_year, first_category, category_2025, quality_mask;
@@ -197,7 +227,17 @@ select ''::text as cohort, 'cells' as section,
     json_build_array(year, category, first_year, first_category, people, category_2025, profile)::text as payload
 from cells;
 
-create temp table portfolio_cohorts on commit drop as
+create temp table portfolio_cohorts (
+    cohort_id bigint,
+    year integer,
+    category text,
+    first_year integer,
+    first_category text,
+    category_2025 text,
+    cohort text
+) on commit drop;
+
+insert into portfolio_cohorts (cohort_id, year, category, first_year, first_category, category_2025, cohort)
 select row_number() over (order by year, category, first_year, first_category, category_2025) as cohort_id,
     groups.*, json_build_array(year, category, first_year, first_category, category_2025)::text as cohort
 from (
@@ -209,7 +249,12 @@ analyze portfolio_cohorts;
 
 -- @stage Фильтры по составу компаний
 -- Сопоставляем маски один раз, чтобы большой набор организаций соединять по равенству.
-create temp table portfolio_filter_masks on commit drop as
+create temp table portfolio_filter_masks (
+    quality_mask integer,
+    mask integer
+) on commit drop;
+
+insert into portfolio_filter_masks (quality_mask, mask)
 with masks as (
     select flags.mask | payer.mask as mask
     from generate_series(0, 127) flags(mask)
@@ -221,7 +266,14 @@ join masks filter on (quality.mask & filter.mask) = filter.mask;
 
 analyze portfolio_filter_masks;
 
-create temp table portfolio_filtered_employers on commit drop as
+create temp table portfolio_filtered_employers (
+    payment_org bigint,
+    cohort_id bigint,
+    mask integer,
+    people bigint
+) on commit drop;
+
+insert into portfolio_filtered_employers (payment_org, cohort_id, mask, people)
 select p.payment_org, cohort.cohort_id, f.mask, sum(p.people)::bigint as people
 from portfolio_employer_profiles p
 join portfolio_cohorts cohort on cohort.year = p.year and cohort.category = p.category
