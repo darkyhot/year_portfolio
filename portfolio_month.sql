@@ -1,6 +1,15 @@
 -- Один проход по ведомостям за весь период. Во временной таблице остаются
 -- агрегаты по клиенту и отчётной дате, включая ФОТ без идентификатора клиента.
-create temp table portfolio_orgs on commit drop as
+create temp table portfolio_orgs (
+    org bigint,
+    inn text,
+    segment_name text,
+    industry_name text,
+    company_name text,
+    military boolean
+) on commit drop;
+
+insert into portfolio_orgs (org, inn, segment_name, industry_name, company_name, military)
 select U&"\0069nn"::bigint as org,
     min(btrim(U&"\0069nn"::text)) as inn,
     min(nullif(btrim(segment_name), '')) as segment_name,
@@ -13,7 +22,14 @@ group by U&"\0069nn"::bigint;
 
 analyze portfolio_orgs;
 
-create temp table portfolio_org_flags on commit drop as
+create temp table portfolio_org_flags (
+    org bigint,
+    university boolean,
+    tik_cik boolean,
+    exempt boolean
+) on commit drop;
+
+insert into portfolio_org_flags (org, university, tik_cik, exempt)
 select org, bool_or(university) as university, bool_or(tik_cik) as tik_cik, bool_or(exempt) as exempt
 from (
     select U&"\0069nn"::bigint as org, false as university, false as tik_cik, true as exempt
@@ -29,7 +45,29 @@ group by org;
 
 analyze portfolio_org_flags;
 
-create temp table portfolio_rows on commit drop as
+create temp table portfolio_rows (
+    epk_id bigint,
+    report_dt date,
+    month_start date,
+    university boolean,
+    non_university boolean,
+    self_8788 boolean,
+    self_89 boolean,
+    other_code boolean,
+    self_outside_university boolean,
+    other_outside_university boolean,
+    tik_cik boolean,
+    non_tik_cik boolean,
+    min_payer bigint,
+    max_payer bigint,
+    three_payers boolean,
+    payment_orgs bigint[],
+    portfolio_amt numeric,
+    gph_amt numeric,
+    fot_amt numeric
+) on commit drop;
+
+insert into portfolio_rows (epk_id, report_dt, month_start, university, non_university, self_8788, self_89, other_code, self_outside_university, other_outside_university, tik_cik, non_tik_cik, min_payer, max_payer, three_payers, payment_orgs, portfolio_amt, gph_amt, fot_amt)
 with org_totals as (
     select epk_id, report_dt, gosb, org,
         sum(amt) filter (where relevant and is_portfolio_enrollment) as portfolio_net,
