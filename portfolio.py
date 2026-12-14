@@ -138,6 +138,10 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
     demographics_sql = DEMOGRAPHICS_SQL.format(schema=quoted_uzp_schema)
     year_sql = YEAR_SQL.format(uzp_schema=quoted_uzp_schema.replace('%', '%%'))
     period_end = _next_month(last)
+    year_parts = re.split(r'^-- @stage (.+)\n', year_sql, flags=re.M)
+    year_params = {
+        'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START, 'period_end': period_end,
+    }
     metrics = []
     missing_tenure_months = []
     with connection:
@@ -179,10 +183,15 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
             progress(f'Витрина клиентов загружена за {(perf_counter() - demographics_started) / 60:.1f} мин')
             progress('Расчёт портфеля, переходов и детализации по временным таблицам')
             annual_started = perf_counter()
-            cursor.execute(year_sql, {
-                'last_year': last.year, 'last_month': last.month, 'report_start': REPORT_START, 'period_end': period_end,
-            })
+            for label, statement in zip(year_parts[1::2], year_parts[2::2]):
+                progress(f'  {label}…')
+                stage_started = perf_counter()
+                cursor.execute(statement, year_params)
+                elapsed = perf_counter() - stage_started
+                duration = f'{elapsed / 60:.1f} мин' if elapsed >= 60 else f'{elapsed:.1f} с'
+                progress(f'  {label} · {duration}')
         progress(f'Годовой расчёт завершён за {(perf_counter() - annual_started) / 60:.1f} мин · выгрузка детализации')
+        export_started = perf_counter()
         details = _DetailBlocks()
         try:
             with connection.cursor(name='portfolio_export_rows') as cursor:
@@ -193,7 +202,7 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
         except BaseException:
             details.file.close()
             raise
-        progress(f'Выгружено блоков детализации · {details.number:,}')
+        progress(f'Выгружено блоков детализации · {details.number:,} · {perf_counter() - export_started:.1f} с')
     data.update(through=through, monthly=metrics,
                 tenure_history_from=TENURE_START.strftime('%Y-%m'), missing_tenure_months=missing_tenure_months)
     return data

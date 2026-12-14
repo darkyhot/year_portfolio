@@ -1,3 +1,4 @@
+-- @stage Годовые траектории и признаки клиентов
 -- Календарей за 12 месяцев не больше 4096. Ищем два цикла один раз для каждого календаря.
 create temp table portfolio_shift_patterns on commit drop as
 with shift_cycles as (
@@ -14,7 +15,8 @@ from generate_series(4, 12) as report(closed_months)
 join generate_series(1, 4095) as calendar(payment_months) on calendar.payment_months < (1 << closed_months)
 join shift_cycles as cycles on cycles.months <= closed_months
 join generate_series(0, 8) as positions(start_month) on start_month + cycles.months <= closed_months
-    and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months;
+    and ((calendar.payment_months >> start_month) & ((1 << cycles.months) - 1)) = cycles.payment_months
+where closed_months in (12, %(last_month)s);
 
 analyze portfolio_shift_patterns;
 
@@ -164,54 +166,123 @@ window w as (partition by g.epk_id order by g.year);
 
 analyze portfolio_annual;
 
-create temp table portfolio_export on commit drop as
-with employer_profiles as (
-    select year, category, first_year, first_category, category_2025, quality_mask, payment_org, count(*) as people
-    from portfolio_annual
-    group by year, category, first_year, first_category, category_2025, quality_mask, payment_org
-), profile_counts as (
+-- @stage Агрегаты клиентов по последнему плательщику
+create temp table portfolio_export (
+    cohort text,
+    section text,
+    position bigint,
+    payload text
+) on commit drop;
+
+create temp table portfolio_employer_profiles on commit drop as
+select payment_org, year, category, first_year, first_category, category_2025, quality_mask, count(*) as people
+from portfolio_annual
+group by payment_org, year, category, first_year, first_category, category_2025, quality_mask;
+
+analyze portfolio_employer_profiles;
+
+insert into portfolio_export
+with profile_counts as (
     select year, category, first_year, first_category, category_2025, quality_mask, sum(people)::bigint as people
-    from employer_profiles
+    from portfolio_employer_profiles
     group by year, category, first_year, first_category, category_2025, quality_mask
 ), cells as (
     select year, category, first_year, first_category, category_2025,
         sum(people)::bigint as people, json_agg(json_build_array(quality_mask, people) order by quality_mask) as profile
     from profile_counts
     group by year, category, first_year, first_category, category_2025
-), employers_by_filter as (
-    select year, category, first_year, first_category, category_2025, payment_org, filter.mask | payers.mask as mask,
-        sum(people)::bigint as people
-    from employer_profiles
-    join generate_series(0, 127) as filter(mask) on (quality_mask & filter.mask) = filter.mask
-    join (values (0), (128), (256), (512)) as payers(mask) on (quality_mask & payers.mask) = payers.mask
-    group by year, category, first_year, first_category, category_2025, payment_org, filter.mask | payers.mask
-), structure_counts as (
-    select year, category, first_year, first_category, category_2025, mask, segment_name, industry_name,
-        sum(people)::bigint as people, count(payment_org) as companies
-    from employers_by_filter
-    left join portfolio_orgs on org = payment_org
-    group by year, category, first_year, first_category, category_2025, mask, segment_name, industry_name
+)
+select ''::text as cohort, 'cells' as section,
+    row_number() over (order by year, category, first_year, first_category, category_2025) as position,
+    json_build_array(year, category, first_year, first_category, people, category_2025, profile)::text as payload
+from cells;
+
+create temp table portfolio_cohorts on commit drop as
+select row_number() over (order by year, category, first_year, first_category, category_2025) as cohort_id,
+    groups.*, json_build_array(year, category, first_year, first_category, category_2025)::text as cohort
+from (
+    select distinct year, category, first_year, first_category, category_2025
+    from portfolio_employer_profiles
+) groups;
+
+analyze portfolio_cohorts;
+
+-- @stage Фильтры по составу компаний
+-- Сопоставляем маски один раз, чтобы большой набор организаций соединять по равенству.
+create temp table portfolio_filter_masks on commit drop as
+with masks as (
+    select flags.mask | payer.mask as mask
+    from generate_series(0, 127) flags(mask)
+    cross join (values (0), (128), (256), (512)) payer(mask)
+)
+select quality.mask as quality_mask, filter.mask
+from masks quality
+join masks filter on (quality.mask & filter.mask) = filter.mask;
+
+analyze portfolio_filter_masks;
+
+create temp table portfolio_filtered_employers on commit drop as
+select p.payment_org, cohort.cohort_id, f.mask, sum(p.people)::bigint as people
+from portfolio_employer_profiles p
+join portfolio_cohorts cohort on cohort.year = p.year and cohort.category = p.category
+    and cohort.first_year = p.first_year and cohort.first_category = p.first_category
+    and coalesce(cohort.category_2025, '') = coalesce(p.category_2025, '')
+join portfolio_filter_masks f on f.quality_mask = p.quality_mask
+group by p.payment_org, cohort.cohort_id, f.mask;
+
+analyze portfolio_filtered_employers;
+drop table portfolio_employer_profiles;
+
+-- @stage Сегменты, отрасли и топ-10 в карточках
+insert into portfolio_export
+with structure_counts as (
+    select e.cohort_id, e.mask, o.segment_name, o.industry_name,
+        sum(e.people)::bigint as people, count(e.payment_org) as companies
+    from portfolio_filtered_employers e
+    left join portfolio_orgs o on o.org = e.payment_org
+    group by e.cohort_id, e.mask, o.segment_name, o.industry_name
 ), company_structure as (
-    select year, category, first_year, first_category, category_2025, mask,
+    select cohort_id, mask,
         json_agg(json_build_array(segment_name, industry_name, people, companies)
             order by segment_name, industry_name) as structure
     from structure_counts
-    group by year, category, first_year, first_category, category_2025, mask
+    group by cohort_id, mask
 ), ranked_companies as (
     select e.*, row_number() over (
-        partition by year, category, first_year, first_category, category_2025, mask
+        partition by cohort_id, mask
         order by people desc, payment_org
     ) as position
-    from employers_by_filter e
+    from portfolio_filtered_employers e
     where payment_org is not null
 ), top_companies as (
-    select year, category, first_year, first_category, category_2025, mask,
-        json_agg(json_build_array(coalesce(inn, payment_org::text), company_name, people) order by position) as companies
-    from ranked_companies
-    left join portfolio_orgs on org = payment_org
-    where position <= 10
-    group by year, category, first_year, first_category, category_2025, mask
-), latest_demographics as (
+    select r.cohort_id, r.mask,
+        json_agg(json_build_array(coalesce(o.inn, r.payment_org::text), o.company_name, r.people)
+            order by r.position) as companies
+    from ranked_companies r
+    left join portfolio_orgs o on o.org = r.payment_org
+    where r.position <= 10
+    group by r.cohort_id, r.mask
+)
+select c.cohort, 'company_structure', s.mask,
+    json_build_array(c.year, c.category, c.first_year, c.first_category, c.category_2025, s.mask, s.structure)::text
+from company_structure s
+join portfolio_cohorts c on c.cohort_id = s.cohort_id
+union all
+select c.cohort, 'top_companies', t.mask,
+    json_build_array(c.year, c.category, c.first_year, c.first_category, c.category_2025, t.mask, t.companies)::text
+from top_companies t
+join portfolio_cohorts c on c.cohort_id = t.cohort_id
+union all
+select '', 'segment_names', 0, to_json(segment_name)::text
+from (select distinct segment_name from structure_counts where segment_name is not null) names;
+
+drop table portfolio_filtered_employers;
+drop table portfolio_cohorts;
+drop table portfolio_filter_masks;
+
+-- @stage Возраст, гражданство и выплаты
+insert into portfolio_export
+with latest_demographics as (
     select epk_id, citizenship, birth_date
     from (
         select d.*, row_number() over (
@@ -251,7 +322,14 @@ with employer_profiles as (
             order by quality_mask, attribute, value) as structure
     from attribute_counts
     group by year, category, first_year, first_category, category_2025
-), client_payer_years as (
+)
+select json_build_array(year, category, first_year, first_category, category_2025)::text, 'client_structure', 0,
+    json_build_array(year, category, first_year, first_category, category_2025, structure)::text
+from client_structure;
+
+-- @stage Профиль компаний по всем плательщикам
+insert into portfolio_export
+with client_payer_years as (
     select p.epk_id, extract(year from p.month_start)::int as year, payer.org,
         count(*) as active_months,
         bit_or(1 << (extract(month from p.month_start)::int - 1)) as payment_months,
@@ -295,41 +373,7 @@ with employer_profiles as (
     from (select distinct org from profile_ranked where position <= 10) ids
     left join portfolio_orgs o on o.org = ids.org
     left join portfolio_org_flags f on f.org = ids.org
-), changes as (
-    select a.year + 1 as year, a.time_category as from_category, b.time_category as to_category, count(*) as people
-    from portfolio_annual a
-    left join portfolio_annual b on b.epk_id = a.epk_id and b.year = a.year + 1
-    where a.year < %(last_year)s
-    group by a.year + 1, a.time_category, b.time_category
-    union all
-    select b.year, null, b.time_category, count(*)
-    from portfolio_annual b
-    left join portfolio_annual a on a.epk_id = b.epk_id and a.year = b.year - 1
-    where b.year > 2024 and a.epk_id is null
-    group by b.year, b.time_category
 )
--- Одна строка выгрузки на группу или пару «траектория, фильтр».
-select ''::text as cohort, 'cells' as section,
-    row_number() over (order by year, category, first_year, first_category, category_2025) as position,
-    json_build_array(year, category, first_year, first_category, people, category_2025, profile)::text as payload
-from cells
-union all
-select '', 'changes', row_number() over (order by year, from_category, to_category),
-    json_build_array(year, from_category, to_category, people)::text
-from changes
-union all
-select json_build_array(year, category, first_year, first_category, category_2025)::text, 'company_structure', mask,
-    json_build_array(year, category, first_year, first_category, category_2025, mask, structure)::text
-from company_structure
-union all
-select json_build_array(year, category, first_year, first_category, category_2025)::text, 'top_companies', mask,
-    json_build_array(year, category, first_year, first_category, category_2025, mask, companies)::text
-from top_companies
-union all
-select json_build_array(year, category, first_year, first_category, category_2025)::text, 'client_structure', 0,
-    json_build_array(year, category, first_year, first_category, category_2025, structure)::text
-from client_structure
-union all
 select '', 'profile_companies', company_index,
     json_build_array(identifier, company_name, company_type, segment_name, industry_name)::text
 from profile_companies
@@ -343,7 +387,23 @@ union all
 select '', 'profile_totals', row_number() over (order by year, mode, company_type, segment, industry),
     json_build_array(year, mode, company_type, segment, industry, company_count)::text
 from profile_ranked
-where position = 1
-union all
-select '', 'segment_names', 0, to_json(segment_name)::text
-from (select distinct segment_name from structure_counts where segment_name is not null) names;
+where position = 1;
+
+-- @stage Сводка переходов между годами
+insert into portfolio_export
+with changes as (
+    select a.year + 1 as year, a.time_category as from_category, b.time_category as to_category, count(*) as people
+    from portfolio_annual a
+    left join portfolio_annual b on b.epk_id = a.epk_id and b.year = a.year + 1
+    where a.year < %(last_year)s
+    group by a.year + 1, a.time_category, b.time_category
+    union all
+    select b.year, null, b.time_category, count(*)
+    from portfolio_annual b
+    left join portfolio_annual a on a.epk_id = b.epk_id and a.year = b.year - 1
+    where b.year > 2024 and a.epk_id is null
+    group by b.year, b.time_category
+)
+select '', 'changes', row_number() over (order by year, from_category, to_category),
+    json_build_array(year, from_category, to_category, people)::text
+from changes;
