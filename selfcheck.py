@@ -43,13 +43,15 @@ insert into uzp_dim_enrollment_type values
 create temp table uzp_dim_education_organization (U&"\0069nn" text);
 insert into uzp_dim_education_organization values ('222'), ('222');
 create temp table uzp_data_epk_consolidation (
-    U&"\0069nn" text, reference_holding_name text, segment_name text, industry_name text, company_name text
+    U&"\0069nn" text, reference_holding_name text, segment_name text, industry_name text, company_name text,
+    status_id int default 1, is_parent boolean default true,
+    epk_create_dttm timestamp default timestamp '2025-01-01', epk_id bigint default 1
 );
 insert into uzp_data_epk_consolidation values
-    ('111', null, 'Малый бизнес', 'Торговля', 'Торговая компания'),
-    ('111', null, ' ', 'Торговля', ' '),
-    ('222', null, 'Государственный сектор', 'Образование', 'Учебный центр'),
-    ('333', null, 'Государственный сектор', 'Государственное управление', 'Избирательная комиссия');
+    ('111', null, 'Малый бизнес', 'Торговля', 'Торговая компания', 1, true),
+    ('111', null, ' ', 'Торговля', ' ', 1, false),
+    ('222', null, 'Государственный сектор', 'Образование', 'Учебный центр', 1, true),
+    ('333', null, 'Государственный сектор', 'Государственное управление', 'Избирательная комиссия', 1, true);
 create temp table uzp_dim_type_inn_np_nfl (U&"\0069nn" text, group_id int);
 insert into uzp_dim_type_inn_np_nfl values ('333', 7), ('333', 7), ('222', 4), ('222', 5), ('111', 8);
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt)
@@ -214,9 +216,11 @@ values ('2025-01-01', 921, 1, 4500, '0555', 42, 'Договор'),
 
 EDGE_COMPANY_RANKING = r'''
 insert into uzp_data_epk_consolidation
-select (8200 + company)::text, null, 'Малый бизнес', 'Услуги', 'Компания ' || company
+select case when company = 1 then '08201' else (8200 + company)::text end,
+    null, 'Малый бизнес', 'Услуги', 'Компания ' || company
 from generate_series(1, 12) company;
-insert into uzp_data_epk_consolidation values ('08201', null, null, null, ' ');
+insert into uzp_data_epk_consolidation values
+    ('8201', null, 'Микробизнес', 'Торговля', 'А — региональный филиал', 1, false, '2026-01-01', 9999);
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
 select date '2024-06-01', 10000 + company * 100 + person,
     case when person <= company then 49 else 1 end, 4500, (8200 + company)::text
@@ -369,9 +373,96 @@ values ('2026-12-01', -1, 3, 1000);
 '''
 
 
+EDGE_STABLE_BASE = r'''
+insert into uzp_data_epk_consolidation values
+    ('09911', 'Тестовый холдинг', 'Тестовый сегмент', 'Тестовый транспорт', 'Тест А'),
+    ('9912', 'Тестовый холдинг', 'Тестовый сегмент', 'Тестовый транспорт', 'Тест Б'),
+    ('9913', null, null, null, 'Тест В'),
+    ('9914', null, null, 'Тестовые услуги', 'Тест Г'),
+    ('9915', null, null, 'Тестовые услуги', 'Тест Д');
+
+update uzp_data_epk_consolidation
+set epk_create_dttm = timestamp '2025-02-01', epk_id = 20
+where inn = '09911';
+insert into uzp_data_epk_consolidation values
+    ('9911', 'А — региональный холдинг', 'Микро', 'А — региональная отрасль', 'А — филиал', 1, false, '2026-01-01', 90),
+    ('9911', 'А — бывший холдинг', 'Микро', 'А — бывшая отрасль', 'А — неактивная головная', 2, true, '2026-02-01', 80),
+    ('9911', 'А — прежний холдинг', 'Микро', 'А — прежняя отрасль', 'А — старая головная', 1, true, '2025-01-01', 60),
+    ('9911', 'А — дубль холдинга', 'Микро', 'А — дубль отрасли', 'А — дубль головной', 1, true, '2025-02-01', 10);
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select make_date(year, month, 1), epk, 1, 4500, org
+from (values
+    (991101, '9911', 2025, 10), (991101, '9911', 2026, 10),
+    (991102, '9911', 2025, 10), (991102, '9911', 2026, 1),
+    (991103, '9911', 2026, 10),
+    (991104, '9911', 2025, 9), (991104, '9911', 2026, 9),
+    (991105, '9911', 2025, 1),
+    (991101, '9912', 2026, 10), (991106, '9912', 2025, 10), (991107, '9912', 2026, 1)
+) schedules(epk, org, year, months)
+cross join lateral generate_series(1, months) month;
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select make_date(2026, month, 1), org * 100 + person, 1, 4500, org::text
+from (values (9913, 5, 4), (9914, 11, 9), (9915, 10, 10)) cases(org, people, stable)
+cross join lateral generate_series(1, people) person
+cross join lateral generate_series(1, case when person <= stable then 10 else 1 end) month;
+
+insert into uzp_data_epk_consolidation
+select org::text, 'Холдинг ' || org, null, 'Тестовые рейтинги', 'Компания ' || org
+from generate_series(99500, 99604) org;
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select make_date(2026, month, 1), org * 100, 1, 4500, org::text
+from generate_series(99500, 99604) org
+cross join generate_series(1, 10) month;
+'''
+
+
+EDGE_RZD = r'''
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn, sys_tb_id, sys_gosb_id)
+select make_date(year, month, 1), epk, 1, amount, payer, 41, gosb
+from (values
+    (95501, 2025, 1, 2, 40000, '7708503727', 1009),
+    (95501, 2026, 1, 1, 91000, '111', 9201),
+    (95502, 2025, 1, 10, 100000, '7708503727', 9202),
+    (95502, 2025, 10, 10, 40000, '7708503727', 9203),
+    (95502, 2025, 10, 10, 60000, '111', 9203),
+    (95502, 2026, 1, 10, 95000, '7708503727', 9204),
+    (95503, 2025, 1, 1, 90000, '7708503727', 9203),
+    (95503, 2026, 1, 9, 90000, '7708503727', 9203),
+    (95504, 2026, 2, 2, 50000, '7708503727', 9204),
+    (95505, 2026, 9, 10, 70000, '7708503727', 9205),
+    (95505, 2026, 10, 10, 50000, '7708503727', 9206),
+    (95506, 2024, 3, 3, 50000, '7708503727', 9204),
+    (95506, 2026, 10, 10, 50000, '7708503727', 9204),
+    (95507, 2026, 6, 6, 70000, '7708503727', 9205),
+    (95507, 2026, 10, 10, 50000, '7708503727', 9206),
+    (95508, 2025, 9, 12, 75000, '7708503727', 9205),
+    (95508, 2026, 1, 6, 75000, '7708503727', 9205),
+    (95509, 2025, 1, 12, 65000, '7708503727', 9206),
+    (95509, 2026, 1, 1, 65000, '7708503727', 9206),
+    (95510, 2025, 7, 12, 85000, '7708503727', 9205),
+    (95510, 2026, 1, 6, 85000, '7708503727', 9205),
+    (95511, 2025, 6, 12, 100000, '7708503727', 9204),
+    (95511, 2026, 1, 6, 100000, '7708503727', 9204),
+    (95512, 2025, 10, 12, 90000, '7708503727', 9205),
+    (95512, 2026, 1, 6, 90000, '7708503727', 9205),
+    (95513, 2025, 1, 10, 80000, '7708503727', 9205)
+) schedule(epk, year, starts, ends, amount, payer, gosb)
+cross join lateral generate_series(starts, ends) month;
+
+insert into yva_etl_epk_campaign_daily_r_materialized values
+    (95501, null, date '1970-01-01', now() - interval '1 day'),
+    (95502, null, date '1985-01-01', now() - interval '1 day'),
+    (95504, null, date '1940-01-01', now() - interval '1 day'),
+    (95507, null, date '1990-01-01', now() - interval '1 day');
+'''
+
+
 DEMO_PAYROLL = r'''
 insert into uzp_data_epk_consolidation
-select (1000 + n)::text, null,
+select (1000 + n)::text, case when n > 40 and n % 7 <> 0 then 'Холдинг № ' || (1 + n / 7) end,
     (array['Микробизнес','Малый бизнес','Средний бизнес','Крупный бизнес','Государственный сектор'])[1 + n % 5],
     (array['Торговля','Образование','IT и телеком','Производство','Транспорт','Строительство','Услуги',null])[1 + (n / 3) % 8],
     case when n <= 40 then 'Образовательный центр № ' || n else 'Компания № ' || n end
@@ -477,6 +568,41 @@ cross join lateral unnest(k.codes) code(number)
 where (activity.year < 2026 or month.number <= 11)
   and (activity.year >= 2024 or client.number <= p.clients * (activity.year - 2020) / 4);
 
+insert into uzp_data_epk_consolidation
+select (1900 + n)::text, 'Группа логистики № ' || (1 + n / 4), 'Средний бизнес',
+    'Транспорт', 'Логистический центр № ' || n
+from generate_series(1, 16) n;
+
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
+select make_date(period.year, month, 1), 5000000 + n * 100 + person,
+    1, 68000, (1900 + n)::text
+from generate_series(1, 16) n
+cross join (values (2025), (2026)) period(year)
+cross join lateral generate_series(1, 24 + n + period.year - 2025) person
+cross join lateral generate_series(1, case when person <= 22 + n then 10 else 1 end) month;
+
+insert into uzp_data_epk_consolidation values
+    ('7708503727', 'Холдинг РЖД', 'Крупный бизнес', 'Транспорт', 'Российские железные дороги');
+insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn, sys_tb_id, sys_gosb_id)
+select make_date(schedule.year, month, 1), schedule.epk, 1, schedule.amount, '7708503727', 41, schedule.gosb
+from (
+    select 8000000 + client as epk, 2025 as year, 1 as starts,
+        case when client <= 70 then 12 when client <= 110 then 5 else 4 + client % 9 end as ends,
+        case when client <= 70 then 95000 else 49000 end + client % 19 * 2500 as amount,
+        case when client <= 70 then 9038 + client % 3 else 9041 + client % 3 end as gosb
+    from generate_series(1, 150) client
+    union all
+    select 8000000 + client, 2026, 1, case when client <= 70 then 11 else 7 end,
+        102000 + client % 19 * 2300, 9038 + client % 3
+    from generate_series(1, 110) client
+    union all
+    select 8100000 + client, 2026, 1 + client % 6,
+        case when client <= 65 then 11 else 2 + client % 6 end,
+        case when client <= 65 then 89000 else 56000 end + client % 20 * 2000, 9038 + client % 5
+    from generate_series(1, 125) client
+) schedule
+cross join lateral generate_series(schedule.starts, schedule.ends) month;
+
 insert into yva_etl_epk_campaign_daily_r_materialized
 select epk_id,
     case when epk_id % 100 < 78 then 'Россия'
@@ -490,6 +616,12 @@ select epk_id,
     date '2023-01-01'
 from (select epk_id from mis_data_payroll_m where epk_id > 0 group by epk_id) clients
 where epk_id % 37 <> 0;
+
+update yva_etl_epk_campaign_daily_r_materialized
+set birth_dt = make_date(
+    case when epk_id between 8000001 and 8000070 or epk_id between 8100001 and 8100065
+         then 1982 + epk_id % 15 else 1968 + epk_id % 17 end::int, 1, 1)
+where epk_id between 8000001 and 8100125;
 
 insert into fl_prom_v2_ssa
 select max(report_dt), epk_id, 0, 20000
@@ -761,6 +893,60 @@ def main():
     assert [key for key in november_profiles if key[0] in ('09701', '9707')] == [
         ('09701', 'short'), ('9707', 'short'),
     ]
+    stable_base = json.loads(run_sql(args.psql, EDGE_STABLE_BASE, last_month=date(2026, 10, 1))[-1])['stable_base']
+    companies = {(scope, org): (stable, total) for scope, org, _, stable, total in stable_base['companies']}
+    assert companies['combined', '09911'] == (3, 5)
+    assert ['combined', '09911', 'Тест А', 3, 5] in stable_base['companies']
+    assert companies['2026', '09911'] == (2, 4)
+    assert companies['combined', '9912'] == (2, 3)
+    assert companies['2026', '9913'] == (4, 5)
+    assert ['combined', None, 'Тестовый холдинг', 4, 7] in stable_base['holdings']
+    assert ['2026', None, 'Тестовый холдинг', 2, 5] in stable_base['holdings']
+    assert ['combined', 'Тестовый сегмент', 4] in stable_base['segments']
+    assert ['2026', 'Тестовый сегмент', 2] in stable_base['segments']
+    assert any(scope == '2026' and segment is None for scope, segment, _ in stable_base['segments'])
+    assert ['combined', 'Тестовый транспорт', 4] in stable_base['industries']
+    assert ['2026', 'Тестовый транспорт', 2] in stable_base['industries']
+    coverage = {tuple(row[:4]): row[4:] for row in stable_base['coverage']}
+    assert coverage['combined', 'holdings', 'segments', 'Тестовый сегмент'] == [4, 4, 4, 4]
+    assert coverage['2026', 'holdings', 'segments', 'Тестовый сегмент'] == [2, 2, 2, 2]
+    assert coverage['combined', 'companies', 'industries', 'Тестовый транспорт'] == [4, 4, 4, 4]
+    assert ('combined', 'high_share', 'segments', 'Тестовый сегмент') not in coverage
+    for scope in ('combined', '2026'):
+        assert coverage[scope, 'holdings', 'industries', 'Тестовые рейтинги'] == [9, 19, 49, 49]
+        assert coverage[scope, 'companies', 'industries', 'Тестовые рейтинги'] == [5, 15, 45, 95]
+        assert coverage[scope, 'high_share', 'industries', 'Тестовые рейтинги'] == [8, 18, 48, 98]
+        selected = [org for period, org, *_ in stable_base['high_share'] if period == scope]
+        assert '9913' not in selected
+        assert selected.index('9914') < selected.index('9915')
+        assert len(selected) == 100
+        assert sum(period == scope for period, *_ in stable_base['holdings']) == 50
+        assert sum(period == scope for period, *_ in stable_base['companies']) == 100
+    baseline = json.loads(run_sql(args.psql, last_month=date(2026, 10, 1))[-1])['stable_base']
+    assert dict(stable_base['periods'])['combined'] - dict(baseline['periods'])['combined'] == 132
+    assert dict(stable_base['periods'])['2026'] - dict(baseline['periods'])['2026'] == 130
+    rzd = json.loads(run_sql(args.psql, EDGE_RZD, last_month=date(2026, 10, 1))[-1])['rzd']
+    outcomes = {key: values for key, *values in rzd['totals']}
+    assert rzd['period'] == [['2025-01-01', '2026-06-01', True]]
+    assert outcomes == {
+        'left': [2, 45000, 71],
+        'stable_13_plus': [3, 100000, 41],
+        'stable_10_12': [3, 80000, None],
+        'uncertain': [3, 90000, None],
+    }
+    assert ['gosb', '8557', 'left', 1] in rzd['distributions']
+    assert ['gosb', '9204', 'stable_13_plus', 2] in rzd['distributions']
+    assert ['other_payer', 'yes', 'stable_13_plus', 1] in rzd['distributions']
+    assert ['other_payer', 'no', 'left', 2] in rzd['distributions']
+    for dimension in ('age', 'payment', 'gosb', 'other_payer'):
+        for outcome in ('left', 'stable_10_12', 'stable_13_plus'):
+            assert sum(people for key, _, group, people in rzd['distributions']
+                       if key == dimension and group == outcome) == outcomes[outcome][0]
+    assert all(group != 'uncertain' for _, _, group, _ in rzd['distributions'])
+    rzd_november = json.loads(run_sql(args.psql, EDGE_RZD)[-1])['rzd']
+    assert rzd_november == rzd
+    rzd_april = json.loads(run_sql(args.psql, EDGE_RZD, last_month=date(2026, 4, 1))[-1])['rzd']
+    assert rzd_april == {'period': [['2025-01-01', '2026-06-01', False]], 'totals': [], 'distributions': []}
     demographic_cases = json.loads(run_sql(args.psql, EDGE_DEMOGRAPHICS)[-1])
     check_client_structure(demographic_cases)
     rare_demographics = {

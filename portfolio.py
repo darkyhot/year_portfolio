@@ -24,6 +24,7 @@ DEMOGRAPHICS_SQL = (ROOT / 'portfolio_demographics.sql').read_text(encoding='utf
 RED_TABLE_SOURCE = 'fl_prom_v2_ssa'
 YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
+PPTX_BUNDLE = ROOT / 'output/vendor/pptxgen.bundle.js'
 REPORT_COMPRESSION_THRESHOLD = 5_000_000
 DETAIL_BLOCK_BYTES = 1_000_000
 DETAIL_SECTIONS = ('company_structure', 'top_companies', 'client_structure')
@@ -46,9 +47,14 @@ MONTH_STATS_SQL = '''
 
 def _read_report_rows(rows, detail_blocks=None):
     profile = {'companies': [], 'counts': [], 'totals': []}
-    data = {'cells': [], 'changes': [], 'company_profiles': profile, 'segment_names': []}
+    stable_base = {key: [] for key in ('periods', 'holdings', 'companies', 'high_share', 'segments', 'industries', 'coverage')}
+    rzd = {key: [] for key in ('period', 'totals', 'distributions')}
+    data = {'cells': [], 'changes': [], 'company_profiles': profile, 'segment_names': [],
+            'stable_base': stable_base, 'rzd': rzd}
     sections = {key: data[key] for key in ('cells', 'changes', 'segment_names')}
     sections.update({f'profile_{key}': values for key, values in profile.items()})
+    sections.update({f'stable_{key}': values for key, values in stable_base.items()})
+    sections.update({f'rzd_{key}': values for key, values in rzd.items()})
     if detail_blocks is None:
         for key in DETAIL_SECTIONS:
             data[key] = sections[key] = []
@@ -260,6 +266,9 @@ def write_report(data, path=ROOT / 'output/portfolio.html'):
             data_tag = '<script type="application/octet-stream" id="portfolio-year-data" data-compression="gzip">'
     before, after = re.split(r'<script type="application/json" id="portfolio-year-data">.*?</script>',
                              fragment, maxsplit=1, flags=re.S)
+    if main.get('stable_base', {}).get('periods'):
+        library = b64encode(gzip.compress(PPTX_BUNDLE.read_bytes(), mtime=0)).decode('ascii')
+        after = after.replace('id="portfolio-pptx-library"></script>', f'id="portfolio-pptx-library">{library}</script>', 1)
     header = '''<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Зарплатный портфель</title>

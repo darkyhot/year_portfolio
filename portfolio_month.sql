@@ -6,19 +6,32 @@ create temp table portfolio_orgs (
     segment_name text,
     industry_name text,
     company_name text,
+    holding_name text,
     military boolean
 ) on commit drop;
 
-insert into portfolio_orgs (org, inn, segment_name, industry_name, company_name, military)
-select U&"\0069nn"::bigint as org,
-    min(btrim(U&"\0069nn"::text)) as inn,
-    min(nullif(btrim(segment_name), '')) as segment_name,
-    min(nullif(btrim(industry_name), '')) as industry_name,
-    min(nullif(btrim(company_name), '')) as company_name,
-    bool_or(reference_holding_name = 'МИНОБОРОНЫ') as military
-from {schema}.uzp_data_epk_consolidation
-where U&"\0069nn" is not null
-group by U&"\0069nn"::bigint;
+insert into portfolio_orgs (org, inn, segment_name, industry_name, company_name, holding_name, military)
+select org, inn, segment_name, industry_name, company_name, holding_name, military
+from (
+    select U&"\0069nn"::bigint as org,
+        btrim(U&"\0069nn"::text) as inn,
+        nullif(btrim(segment_name), '') as segment_name,
+        nullif(btrim(industry_name), '') as industry_name,
+        nullif(btrim(company_name), '') as company_name,
+        nullif(btrim(reference_holding_name), '') as holding_name,
+        -- Исключение из порога выплат учитывает отметку на любой записи плательщика.
+        bool_or(reference_holding_name = 'МИНОБОРОНЫ') over (partition by U&"\0069nn"::bigint) as military,
+        row_number() over (
+            partition by U&"\0069nn"::bigint
+            order by case when status_id = 1 then 1 else 0 end desc,
+                case when is_parent is true then 1 else 0 end desc,
+                epk_create_dttm desc,
+                epk_id desc
+        ) as position
+    from {schema}.uzp_data_epk_consolidation
+    where U&"\0069nn" is not null and U&"\0069nn"::bigint <> 0
+) ranked
+where position = 1;
 
 analyze portfolio_orgs;
 
@@ -64,10 +77,16 @@ create temp table portfolio_rows (
     payment_orgs bigint[],
     portfolio_amt numeric,
     gph_amt numeric,
-    fot_amt numeric
+    fot_amt numeric,
+    rzd_amt numeric,
+    rzd_gosb bigint
 ) on commit drop;
 
-insert into portfolio_rows (epk_id, report_dt, month_start, university, non_university, self_8788, self_89, other_code, self_outside_university, other_outside_university, tik_cik, non_tik_cik, min_payer, max_payer, three_payers, payment_orgs, portfolio_amt, gph_amt, fot_amt)
+insert into portfolio_rows (
+    epk_id, report_dt, month_start, university, non_university, self_8788, self_89, other_code,
+    self_outside_university, other_outside_university, tik_cik, non_tik_cik, min_payer, max_payer,
+    three_payers, payment_orgs, portfolio_amt, gph_amt, fot_amt, rzd_amt, rzd_gosb
+)
 with org_totals as (
     select epk_id, report_dt, gosb, org,
         sum(amt) filter (where relevant and is_portfolio_enrollment) as portfolio_net,
@@ -114,7 +133,7 @@ with org_totals as (
     from org_totals q
     left join portfolio_org_flags s on s.org = q.org::bigint
 ), qualified as (
-    select epk_id, report_dt, report_period, org::bigint as org, university, tik_cik,
+    select epk_id, report_dt, report_period, org::bigint as org, gosb, university, tik_cik,
         take_portfolio and self_8788 as self_8788, take_portfolio and self_89 as self_89,
         stipend_amt is not null or (take_portfolio and other_code) as other_code,
         coalesce(stipend_amt, 0) + case when take_portfolio then coalesce(other_portfolio_amt, 0) else 0 end as portfolio_amt,
@@ -125,7 +144,7 @@ with org_totals as (
 ), prepared as (
     select case when portfolio_amt > 0 then epk_id end as epk_id,
         case when report_period and portfolio_amt > 0 and epk_id is not null and org > 0 then org end as org,
-        report_dt, report_period, university, tik_cik, self_8788, self_89, other_code, portfolio_amt, gph_amt, fot_amt
+        report_dt, report_period, gosb, university, tik_cik, self_8788, self_89, other_code, portfolio_amt, gph_amt, fot_amt
     from qualified
 ), by_org as (
     select epk_id, report_dt, org,
@@ -139,7 +158,9 @@ with org_totals as (
         bool_or(tik_cik and portfolio_amt > 0) as tik_cik,
         bool_or(report_period and not tik_cik and portfolio_amt > 0) as non_tik_cik,
         sum(portfolio_amt) filter (where report_period) as portfolio_amt,
-        sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt
+        sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt,
+        -- Сравниваем сначала сумму, затем меньший код ГОСБ без сортировки всех групп плательщиков.
+        (-(max(array[portfolio_amt, -gosb::numeric]) filter (where org = 7708503727 and gosb > 0))[2])::bigint as rzd_gosb
     from prepared
     group by epk_id, report_dt, org
 )
@@ -159,7 +180,9 @@ select epk_id, report_dt,
     count(org) >= 3 as three_payers,
     array_agg(org order by portfolio_amt desc, org) filter (where org is not null) as payment_orgs,
     sum(portfolio_amt) as portfolio_amt,
-    sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt
+    sum(gph_amt) as gph_amt, sum(fot_amt) as fot_amt,
+    sum(portfolio_amt) filter (where org = 7708503727) as rzd_amt,
+    max(rzd_gosb) as rzd_gosb
 from by_org
 -- Дата остаётся видимой в проверке покрытия даже при отсутствии подходящих выплат.
 group by epk_id, report_dt;

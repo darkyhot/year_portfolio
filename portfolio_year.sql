@@ -380,22 +380,34 @@ select json_build_array(year, category, first_year, first_category, category_202
 from client_structure;
 
 -- @stage Профиль компаний по всем плательщикам
+create temp table portfolio_client_payer_years (
+    epk_id bigint,
+    year integer,
+    org bigint,
+    active_months smallint,
+    payment_months integer,
+    paid_elsewhere boolean
+) on commit drop;
+
+insert into portfolio_client_payer_years (epk_id, year, org, active_months, payment_months, paid_elsewhere)
+select p.epk_id, extract(year from p.month_start)::int, payer.org,
+    count(*)::smallint,
+    bit_or(1 << (extract(month from p.month_start)::int - 1)),
+    bool_or(p.min_payer <> p.max_payer)
+from portfolio_rows p
+cross join lateral unnest(p.payment_orgs) payer(org)
+where p.month_start >= %(report_start)s and p.epk_id is not null and p.payment_orgs is not null
+group by p.epk_id, extract(year from p.month_start)::int, payer.org;
+
+analyze portfolio_client_payer_years;
+
 insert into portfolio_export
-with client_payer_years as (
-    select p.epk_id, extract(year from p.month_start)::int as year, payer.org,
-        count(*) as active_months,
-        bit_or(1 << (extract(month from p.month_start)::int - 1)) as payment_months,
-        bool_or(p.min_payer <> p.max_payer) as paid_elsewhere
-    from portfolio_rows p
-    cross join lateral unnest(p.payment_orgs) payer(org)
-    where p.month_start >= %(report_start)s and p.epk_id is not null
-    group by p.epk_id, extract(year from p.month_start)::int, payer.org
-), payer_counts as (
+with payer_counts as (
     select p.year, p.org, count(*) as recipients,
         count(*) filter (where p.active_months <= 2) as short_recipients,
         count(*) filter (where p.active_months <= 2 and p.paid_elsewhere) as short_paid_elsewhere,
         count(*) filter (where shifts.payment_months is not null) as shift_recipients
-    from client_payer_years p
+    from portfolio_client_payer_years p
     left join portfolio_shift_patterns shifts
         on shifts.closed_months = case when p.year = %(last_year)s then %(last_month)s else 12 end
         and shifts.payment_months = p.payment_months
@@ -440,6 +452,237 @@ select '', 'profile_totals', row_number() over (order by year, mode, company_typ
     json_build_array(year, mode, company_type, segment, industry, company_count, matched_count)::text
 from profile_ranked
 where position = 1;
+
+-- @stage Анализ постоянной базы
+insert into portfolio_export
+with payer_periods as (
+    select epk_id, org,
+        bool_or(active_months >= 10) as stable,
+        bool_or(year = 2026) as paid_2026,
+        bool_or(year = 2026 and active_months >= 10) as stable_2026
+    from portfolio_client_payer_years
+    where year in (2025, 2026)
+    group by epk_id, org
+), company_periods as (
+    select org, count(*) as recipients, count(*) filter (where stable) as stable,
+        count(*) filter (where paid_2026) as recipients_2026,
+        count(*) filter (where stable_2026) as stable_2026
+    from payer_periods
+    group by org
+), company_counts as (
+    select org, period.scope, period.recipients, period.stable
+    from company_periods p
+    cross join lateral (values
+        ('combined', p.recipients, p.stable), ('2026', p.recipients_2026, p.stable_2026)
+    ) period(scope, recipients, stable)
+    where period.stable > 0
+), company_ranks as (
+    select c.*, 'stable_companies' as section,
+        row_number() over (partition by scope order by stable desc, recipients desc, org) as position
+    from company_counts c
+    union all
+    select c.*, 'stable_high_share',
+        row_number() over (partition by scope order by recipients desc, stable desc, org)
+    from company_counts c
+    where stable::numeric * 5 > recipients::numeric * 4
+), stable_members as (
+    select p.epk_id, g.section, g.name, bool_or(p.stable_2026) as stable_2026
+    from payer_periods p
+    left join portfolio_orgs o on o.org = p.org
+    cross join lateral (values
+        ('stable_periods', null::text),
+        ('stable_holdings', o.holding_name),
+        ('stable_segments', o.segment_name),
+        ('stable_industries', o.industry_name)
+    ) g(section, name)
+    where p.stable and (g.section <> 'stable_holdings' or g.name is not null)
+    group by p.epk_id, g.section, g.name
+), group_counts as (
+    select section, name, count(*) as stable, count(*) filter (where stable_2026) as stable_2026
+    from stable_members
+    group by section, name
+), group_ranks as (
+    select scope, section, name, period.stable,
+        row_number() over (partition by scope, section order by period.stable desc, name nulls last) as position
+    from group_counts g
+    cross join lateral (values ('combined', g.stable), ('2026', g.stable_2026)) period(scope, stable)
+    where g.section <> 'stable_periods' and period.stable > 0
+), holding_members as (
+    select h.name, p.epk_id, bool_or(p.paid_2026) as paid_2026
+    from payer_periods p
+    join portfolio_orgs o on o.org = p.org
+    join (select distinct name from group_ranks where section = 'stable_holdings' and position <= 50) h
+        on h.name = o.holding_name
+    group by h.name, p.epk_id
+), holding_totals as (
+    select name, count(*) as recipients, count(*) filter (where paid_2026) as recipients_2026
+    from holding_members
+    group by name
+), top_ranks as (
+    select org, scope, section, position
+    from company_ranks
+    where position <= 100
+    union all
+    select o.org, g.scope, g.section, g.position
+    from group_ranks g
+    join portfolio_orgs o on o.holding_name = g.name
+    where g.section = 'stable_holdings' and g.position <= 50
+), top_payers as (
+    select org,
+        min(position) filter (where section = 'stable_holdings' and scope = 'combined') as holdings,
+        min(position) filter (where section = 'stable_holdings' and scope = '2026') as holdings_2026,
+        min(position) filter (where section = 'stable_companies' and scope = 'combined') as companies,
+        min(position) filter (where section = 'stable_companies' and scope = '2026') as companies_2026,
+        min(position) filter (where section = 'stable_high_share' and scope = 'combined') as high_share,
+        min(position) filter (where section = 'stable_high_share' and scope = '2026') as high_share_2026
+    from top_ranks
+    group by org
+), top_members as (
+    -- У клиента внутри категории берём лучшее место среди его стабильных плательщиков.
+    select p.epk_id, d.dimension, d.name,
+        min(r.holdings) as holdings,
+        min(r.holdings_2026) filter (where p.stable_2026) as holdings_2026,
+        min(r.companies) as companies,
+        min(r.companies_2026) filter (where p.stable_2026) as companies_2026,
+        min(r.high_share) as high_share,
+        min(r.high_share_2026) filter (where p.stable_2026) as high_share_2026
+    from payer_periods p
+    join top_payers r on r.org = p.org
+    left join portfolio_orgs o on o.org = p.org
+    cross join lateral (values ('segments', o.segment_name), ('industries', o.industry_name)) d(dimension, name)
+    where p.stable
+    group by p.epk_id, d.dimension, d.name
+), top_coverage as (
+    select r.scope, r.mode, m.dimension, m.name,
+        count(*) filter (where r.position <= 10) as top_10,
+        count(*) filter (where r.position <= 20) as top_20,
+        count(*) filter (where r.position <= 50) as top_50,
+        count(*) as top_100
+    from top_members m
+    cross join lateral (values
+        ('combined', 'holdings', m.holdings), ('2026', 'holdings', m.holdings_2026),
+        ('combined', 'companies', m.companies), ('2026', 'companies', m.companies_2026),
+        ('combined', 'high_share', m.high_share), ('2026', 'high_share', m.high_share_2026)
+    ) r(scope, mode, position)
+    where r.position is not null
+    group by r.scope, r.mode, m.dimension, m.name
+), summary as (
+    select coalesce(max(stable), 0) as stable, coalesce(max(stable_2026), 0) as stable_2026
+    from group_counts
+    where section = 'stable_periods'
+)
+select '', r.section, row_number() over (partition by r.section order by r.scope, r.position),
+    json_build_array(r.scope, coalesce(o.inn, r.org::text), o.company_name, r.stable, r.recipients)::text
+from company_ranks r
+left join portfolio_orgs o on o.org = r.org
+where r.position <= 100
+union all
+select '', g.section, row_number() over (partition by g.section order by g.scope, g.position),
+    case when g.section = 'stable_holdings' then
+        json_build_array(g.scope, null::text, g.name, g.stable,
+            case when g.scope = '2026' then h.recipients_2026 else h.recipients end)
+        else json_build_array(g.scope, g.name, g.stable)
+    end::text
+from group_ranks g
+left join holding_totals h on g.section = 'stable_holdings' and h.name = g.name
+where g.section <> 'stable_holdings' or g.position <= 50
+union all
+select '', 'stable_periods', period.position,
+    json_build_array(period.scope, period.stable)::text
+from summary s
+cross join lateral (values ('combined', 1, s.stable), ('2026', 2, s.stable_2026)) period(scope, position, stable)
+union all
+select '', 'stable_coverage', 0,
+    json_build_array(scope, mode, dimension, name, top_10, top_20, top_50, top_100)::text
+from top_coverage;
+
+drop table portfolio_client_payer_years;
+
+-- @stage Разбор РЖД
+insert into portfolio_export
+with report as (
+    select date '2025-01-01' as first_month,
+        date '2026-06-01' as last_month,
+        make_date(%(last_year)s, %(last_month)s, 1) >= date '2026-06-01' as closed
+), histories as (
+    select p.epk_id, count(*) as active_months, avg(p.rzd_amt) as payment,
+        bool_or(p.month_start = r.last_month) as active_at_end,
+        bool_or(p.min_payer <> p.max_payer) as other_payer,
+        (array_agg(p.rzd_gosb order by p.month_start desc)
+            filter (where p.rzd_gosb is not null))[1] as gosb
+    from portfolio_rows p
+    cross join report r
+    where r.closed and p.rzd_amt is not null and p.epk_id is not null
+        and p.month_start between r.first_month and r.last_month
+    group by p.epk_id
+), cohorts as (
+    select h.*, case
+        when h.active_months >= 13 then 'stable_13_plus'
+        when h.active_months >= 10 then 'stable_10_12'
+        when not h.active_at_end then 'left'
+        else 'uncertain'
+    end as outcome
+    from histories h
+), demographics as (
+    select epk_id, birth_date
+    from (
+        select d.epk_id, d.birth_date,
+            row_number() over (
+                partition by d.epk_id
+                order by d.actual_from desc, (d.birth_date is not null and d.citizenship is not null) desc,
+                    d.birth_date nulls last, d.citizenship nulls last
+            ) as position
+        from portfolio_demographics d
+        join cohorts c on c.epk_id = d.epk_id and c.outcome <> 'uncertain'
+    ) ranked
+    where position = 1
+), attributes as (
+    select c.outcome, c.payment, c.gosb, c.other_payer,
+        extract(year from age(
+            (r.last_month + interval '1 month' - interval '1 day')::date, d.birth_date
+        ))::int as age_years
+    from cohorts c
+    cross join report r
+    left join demographics d on d.epk_id = c.epk_id
+), totals as (
+    select outcome, count(*) as people,
+        percentile_cont(0.5) within group (order by payment) as median_payment,
+        percentile_cont(0.5) within group (order by case when age_years between 15 and 90 then age_years end) as median_age
+    from attributes
+    group by outcome
+), distributions as (
+    select a.outcome, metric.dimension, coalesce(metric.value, 'unknown') as value, count(*) as people
+    from attributes a
+    cross join lateral (values
+        ('age', case
+            when age_years between 15 and 19 then '15'
+            when age_years = 90 then '80'
+            when age_years between 20 and 89 then (age_years / 10 * 10)::text
+        end),
+        ('payment', case
+            when payment < 50000 then '0'
+            when payment < 75000 then '50000'
+            when payment < 100000 then '75000'
+            when payment < 150000 then '100000'
+            when payment < 200000 then '150000'
+            else '200000'
+        end),
+        ('gosb', gosb::text),
+        ('other_payer', case when other_payer then 'yes' when other_payer is false then 'no' end)
+    ) metric(dimension, value)
+    where a.outcome <> 'uncertain'
+    group by a.outcome, metric.dimension, coalesce(metric.value, 'unknown')
+)
+select '', 'rzd_period', 1, json_build_array(first_month, last_month, closed)::text
+from report
+union all
+select '', 'rzd_totals', row_number() over (order by outcome),
+    json_build_array(outcome, people, median_payment, median_age)::text
+from totals
+union all
+select '', 'rzd_distributions', row_number() over (order by dimension, value, outcome),
+    json_build_array(dimension, value, outcome, people)::text
+from distributions;
 
 -- @stage Сводка переходов между годами
 insert into portfolio_export
