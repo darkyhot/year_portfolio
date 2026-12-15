@@ -26,6 +26,7 @@ YEAR_SQL = (ROOT / 'portfolio_year.sql').read_text(encoding='utf-8')
 TEMPLATE = ROOT / 'output/portfolio-return-preview.html'
 REPORT_COMPRESSION_THRESHOLD = 5_000_000
 DETAIL_BLOCK_BYTES = 1_000_000
+DETAIL_SECTIONS = ('company_structure', 'top_companies', 'client_structure')
 EXPORT_SQL = '''
     select section, cohort, payload
     from portfolio_export
@@ -49,7 +50,7 @@ def _read_report_rows(rows, detail_blocks=None):
     sections = {key: data[key] for key in ('cells', 'changes', 'segment_names')}
     sections.update({f'profile_{key}': values for key, values in profile.items()})
     if detail_blocks is None:
-        for key in ('company_structure', 'top_companies', 'client_structure'):
+        for key in DETAIL_SECTIONS:
             data[key] = sections[key] = []
     for section, cohort, payload in rows:
         if cohort and detail_blocks is not None:
@@ -61,6 +62,32 @@ def _read_report_rows(rows, detail_blocks=None):
         data['detail_index'] = detail_blocks.index
         data['_detail_blocks'] = detail_blocks
     return data
+
+
+def _compact_details(rows):
+    cohorts = {}
+    labels = {}
+    payloads = {}
+    records = []
+    for section, row in rows:
+        kind = DETAIL_SECTIONS.index(section)
+        cohort = cohorts.setdefault(tuple(row[:5]), len(cohorts))
+        is_client_detail = section == 'client_structure'
+        mask = 0 if is_client_detail else row[5]
+        start = 1 if is_client_detail else 0
+        values = row[-1]
+        # Одинаковая детализация у разных фильтров хранится один раз внутри блока.
+        key = kind, tuple(map(tuple, values))
+        position = payloads.setdefault(key, len(records))
+        if position == len(records):
+            for value in values:
+                for column in (start, start + 1):
+                    label = value[column]
+                    value[column] = labels.setdefault(label, len(labels))
+        else:
+            values = position
+        records.append([cohort, kind, mask, values])
+    return {'cohorts': list(cohorts), 'labels': list(labels), 'rows': records}
 
 
 class _DetailBlocks:
@@ -89,7 +116,9 @@ class _DetailBlocks:
     def flush(self):
         if not self.rows:
             return
-        encoded = b64encode(gzip.compress(b'[' + self.rows + b']', mtime=0))
+        packed = _compact_details(json.loads(b'[' + self.rows + b']'))
+        data = json.dumps(packed, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        encoded = b64encode(gzip.compress(data, mtime=0))
         self.file.write(f'<script type="application/octet-stream" id="portfolio-detail-{self.number}">'.encode('ascii'))
         self.file.write(encoded)
         self.file.write(b'</script>\n')
@@ -209,7 +238,8 @@ def calculate(connection, through, progress=print, sql_timeout_min=120, *, schem
         except BaseException:
             details.file.close()
             raise
-        progress(f'Выгружено блоков детализации · {details.number:,} · {perf_counter() - export_started:.1f} с')
+        progress(f'Выгружено блоков детализации · {details.number:,} · {details.file.tell() / 1_000_000:.1f} МБ в HTML'
+                 f' · {perf_counter() - export_started:.1f} с')
     data.update(through=through, monthly=metrics,
                 tenure_history_from=TENURE_START.strftime('%Y-%m'), missing_tenure_months=missing_tenure_months)
     return data

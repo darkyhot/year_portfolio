@@ -414,7 +414,7 @@ with client_payer_years as (
     where m.matched > p.recipients / 2
 ), profile_ranked as (
     -- Любой фильтр по сегменту и отрасли выбирает целые группы. Достаточно первых 10 из каждой.
-    select p.*, count(*) over bucket as company_count,
+    select p.*, count(*) over bucket as company_count, (sum(matched) over bucket)::bigint as matched_count,
         row_number() over (bucket order by matched desc, ratio desc, org) as position
     from company_profiles p
     window bucket as (partition by year, mode, company_type, segment, industry)
@@ -437,7 +437,7 @@ join profile_companies c on c.org = p.org
 where p.position <= 10
 union all
 select '', 'profile_totals', row_number() over (order by year, mode, company_type, segment, industry),
-    json_build_array(year, mode, company_type, segment, industry, company_count)::text
+    json_build_array(year, mode, company_type, segment, industry, company_count, matched_count)::text
 from profile_ranked
 where position = 1;
 

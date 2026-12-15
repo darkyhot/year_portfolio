@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from portfolio import (
-    STAGE_SQL, DEMOGRAPHICS_SQL, EXPORT_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START,
+    STAGE_SQL, DEMOGRAPHICS_SQL, DETAIL_SECTIONS, EXPORT_SQL, MONTH_STATS_SQL, YEAR_SQL, REPORT_START, TENURE_START,
     _DetailBlocks, _check_balance, _next_month, _read_report_rows, write_report,
 )
 
@@ -576,6 +576,7 @@ def check_company_profiles(data):
     profile = data['company_profiles']
     keys = set()
     sizes = Counter()
+    recipients = Counter()
     groups = {}
     for year, mode, index, total, matched, parallel in profile['counts']:
         assert 0 <= parallel <= matched <= total and 2 * matched > total
@@ -585,10 +586,18 @@ def check_company_profiles(data):
         _, _, company_type, segment, industry = profile['companies'][index]
         if company_type != 'standard':
             segment = industry = None
-        sizes[year, mode, company_type, segment, industry] += 1
+        bucket = year, mode, company_type, segment, industry
+        sizes[bucket] += 1
+        recipients[bucket] += matched
         groups.setdefault((year, mode), []).append((-matched, -Fraction(matched, total), index))
     assert all(entries == sorted(entries) for entries in groups.values())
-    assert sizes == {tuple(row[:-1]): min(10, row[-1]) for row in profile['totals']}
+    assert sizes == {tuple(row[:-2]): min(10, row[-2]) for row in profile['totals']}
+    for *group, payer_count, matched_count in profile['totals']:
+        bucket = tuple(group)
+        if payer_count <= 10:
+            assert matched_count == recipients[bucket]
+        else:
+            assert matched_count >= recipients[bucket] + payer_count - 10
     assert {index for _, _, index in keys} == set(range(len(profile['companies'])))
     assert len({int(identifier) for identifier, *_ in profile['companies']}) == len(profile['companies'])
 
@@ -737,7 +746,7 @@ def main():
     profile_ids = [int(profile['companies'][index][0]) for year, mode, index, *_ in profile['counts']
                    if year == 2024 and mode == 'short' and 8201 <= int(profile['companies'][index][0]) <= 8212]
     assert profile_ids == list(range(8201, 8211))
-    assert [2024, 'short', 'standard', 'Малый бизнес', 'Услуги', 12] in profile['totals']
+    assert [2024, 'short', 'standard', 'Малый бизнес', 'Услуги', 12, 318] in profile['totals']
     profiles = run_sql(args.psql, EDGE_COMPANY_PROFILES, last_month=date(2026, 12, 1))
     expected_profiles = {
         ('09701', 'short'): ('standard', 5, 3, 1), ('9703', 'shift'): ('standard', 3, 2, 0),
@@ -838,7 +847,16 @@ def main():
             report = write_report(dict(stream, through='2026-11'), Path(output) / 'stream.html').read_text(encoding='utf-8')
             blocks = re.findall(r'id="portfolio-detail-\d+">(.*?)</script>', report)
             assert stream['detail_index'] == {cohort: [0, 1]}
-            assert [json.loads(gzip.decompress(b64decode(block))) for block in blocks] == [[list(row)] for row in entries]
+            assert len(blocks) == len(entries)
+            for block, (section, row) in zip(blocks, entries):
+                packed = json.loads(gzip.decompress(b64decode(block)))
+                assert packed['cohorts'] == [first_cohort]
+                [[cohort_index, kind, mask, encoded]] = packed['rows']
+                is_client_detail = section == 'client_structure'
+                assert (cohort_index, DETAIL_SECTIONS[kind], mask) == (0, section, 0 if is_client_detail else row[5])
+                start = 1 if is_client_detail else 0
+                assert [[*values[:start], *(packed['labels'][value] for value in values[start:start + 2]),
+                         *values[start + 2:]] for values in encoded] == row[-1]
     print('Проверены ФОТ, группы, баланс, детализация, фильтры и профиль компаний.')
     if args.report:
         lines = run_sql(args.psql, DEMO_PAYROLL)
