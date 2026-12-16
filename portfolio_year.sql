@@ -619,6 +619,7 @@ with report as (
     select h.*, case
         when h.active_months >= 13 then 'stable_13_plus'
         when h.active_months >= 10 then 'stable_10_12'
+        when h.active_months >= 6 then 'months_6_9'
         when not h.active_at_end then 'left'
         else 'uncertain'
     end as outcome

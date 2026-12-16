@@ -45,7 +45,8 @@ insert into uzp_dim_education_organization values ('222'), ('222');
 create temp table uzp_data_epk_consolidation (
     U&"\0069nn" text, reference_holding_name text, segment_name text, industry_name text, company_name text,
     status_id int default 1, is_parent boolean default true,
-    epk_create_dttm timestamp default timestamp '2025-01-01', epk_id bigint default 1
+    epk_create_dttm timestamp default timestamp '2025-01-01', epk_id bigint default 1,
+    report_id bigint default 1
 );
 insert into uzp_data_epk_consolidation values
     ('111', null, 'Малый бизнес', 'Торговля', 'Торговая компания', 1, true),
@@ -382,13 +383,13 @@ insert into uzp_data_epk_consolidation values
     ('9915', null, null, 'Тестовые услуги', 'Тест Д');
 
 update uzp_data_epk_consolidation
-set epk_create_dttm = timestamp '2025-02-01', epk_id = 20
+set epk_create_dttm = timestamp '2025-02-01', epk_id = 20, status_id = 2
 where inn = '09911';
 insert into uzp_data_epk_consolidation values
-    ('9911', 'А — региональный холдинг', 'Микро', 'А — региональная отрасль', 'А — филиал', 1, false, '2026-01-01', 90),
-    ('9911', 'А — бывший холдинг', 'Микро', 'А — бывшая отрасль', 'А — неактивная головная', 2, true, '2026-02-01', 80),
-    ('9911', 'А — прежний холдинг', 'Микро', 'А — прежняя отрасль', 'А — старая головная', 1, true, '2025-01-01', 60),
-    ('9911', 'А — дубль холдинга', 'Микро', 'А — дубль отрасли', 'А — дубль головной', 1, true, '2025-02-01', 10);
+    ('9911', 'А — региональный холдинг', 'Микро', 'А — региональная отрасль', 'А — филиал', 1, false, '2024-01-01', 90, 1),
+    ('9911', 'А — будущий холдинг', 'Микро', 'А — будущая отрасль', 'А — новая головная', 1, true, '2026-02-01', 80, 1),
+    ('9911', 'А — прежний холдинг', 'Микро', 'А — прежняя отрасль', 'А — головная без отчёта', 1, true, '2025-01-01', 60, null),
+    ('9911', 'А — дубль холдинга', 'Микро', 'А — дубль отрасли', 'А — дубль головной', 1, true, '2025-02-01', 10, 1);
 
 insert into mis_data_payroll_m (report_dt, epk_id, enrollment_type, amt, inn)
 select make_date(year, month, 1), epk, 1, 4500, org
@@ -448,7 +449,10 @@ from (values
     (95511, 2026, 1, 6, 100000, '7708503727', 9204),
     (95512, 2025, 10, 12, 90000, '7708503727', 9205),
     (95512, 2026, 1, 6, 90000, '7708503727', 9205),
-    (95513, 2025, 1, 10, 80000, '7708503727', 9205)
+    (95513, 2025, 1, 10, 80000, '7708503727', 9205),
+    (95514, 2025, 1, 6, 65000, '7708503727', 9207),
+    (95515, 2026, 1, 5, 60000, '7708503727', 9208),
+    (95516, 2026, 2, 6, 82000, '7708503727', 9208)
 ) schedule(epk, year, starts, ends, amount, payer, gosb)
 cross join lateral generate_series(starts, ends) month;
 
@@ -929,17 +933,19 @@ def main():
     outcomes = {key: values for key, *values in rzd['totals']}
     assert rzd['period'] == [['2025-01-01', '2026-06-01', True]]
     assert outcomes == {
-        'left': [2, 45000, 71],
+        'left': [3, 50000, 71],
         'stable_13_plus': [3, 100000, 41],
         'stable_10_12': [3, 80000, None],
-        'uncertain': [3, 90000, None],
+        'months_6_9': [3, 90000, None],
+        'uncertain': [2, 76000, None],
     }
     assert ['gosb', '8557', 'left', 1] in rzd['distributions']
     assert ['gosb', '9204', 'stable_13_plus', 2] in rzd['distributions']
     assert ['other_payer', 'yes', 'stable_13_plus', 1] in rzd['distributions']
-    assert ['other_payer', 'no', 'left', 2] in rzd['distributions']
+    assert ['other_payer', 'no', 'left', 3] in rzd['distributions']
+    assert ['gosb', '9207', 'months_6_9', 1] in rzd['distributions']
     for dimension in ('age', 'payment', 'gosb', 'other_payer'):
-        for outcome in ('left', 'stable_10_12', 'stable_13_plus'):
+        for outcome in ('left', 'months_6_9', 'stable_10_12', 'stable_13_plus'):
             assert sum(people for key, _, group, people in rzd['distributions']
                        if key == dimension and group == outcome) == outcomes[outcome][0]
     assert all(group != 'uncertain' for _, _, group, _ in rzd['distributions'])

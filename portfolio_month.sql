@@ -23,10 +23,10 @@ from (
         bool_or(reference_holding_name = 'МИНОБОРОНЫ') over (partition by U&"\0069nn"::bigint) as military,
         row_number() over (
             partition by U&"\0069nn"::bigint
-            order by case when status_id = 1 then 1 else 0 end desc,
-                case when is_parent is true then 1 else 0 end desc,
-                epk_create_dttm desc,
-                epk_id desc
+            order by case when report_id is null then 0 else 1 end desc,
+                is_parent desc nulls last,
+                epk_create_dttm asc nulls last,
+                epk_id desc nulls last
         ) as position
     from {schema}.uzp_data_epk_consolidation
     where U&"\0069nn" is not null and U&"\0069nn"::bigint <> 0
